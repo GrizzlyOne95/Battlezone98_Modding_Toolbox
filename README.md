@@ -2,7 +2,7 @@
 
 **An all-in-one modding workspace for Battlezone 98 Redux.**
 
-Battlezone 98 Modding Toolbox brings the major Battlezone modding workflows into one application. Instead of keeping a collection of separate utilities around, you can open a mod project and work on missions, terrain, textures, audio, localization, archives, validation, and Steam Workshop publishing from the same place.
+Battlezone 98 Modding Toolbox brings the major Battlezone modding workflows into one application. Instead of keeping a collection of separate utilities around, you can open a mod project and work on missions, terrain, textures, audio, localization, archives, validation, and Steam Workshop publishing from the same place. The tool provides limited BZ2/BZCC asset conversion tooling, for DXTBZ2, PIC, BZ2/BZCC terrain files or BZ2/BZCC BZNs.
 
 The toolbox is designed to be useful whether you are building a complete campaign, converting an older map, preparing a few custom assets, diagnosing a broken mod, or publishing an update.
 
