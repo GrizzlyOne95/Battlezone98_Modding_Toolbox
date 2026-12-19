@@ -123,7 +123,7 @@ def default_backup_dir() -> Path:
 
 def apply_tunnel(hg2_path, spec: TunnelSpec, *, lgt_path=None, lgt: bool = True) -> TunnelOutcome:
     """Carve and shade in memory; nothing is written."""
-    from battlezone.terrain.lgt import bake_redux_lgt, read_lgt
+    from battlezone.terrain.lgt import bake_redux_lgt, companion_trn, read_lgt, trn_light_inputs
 
     hg2 = HG2Map.read(hg2_path)
     original_heights = hg2.heights.copy()
@@ -142,7 +142,8 @@ def apply_tunnel(hg2_path, spec: TunnelSpec, *, lgt_path=None, lgt: bool = True)
     lightmap = original.copy()
     if result.samples:
         # The walls and floor need the terrain's own lighting before the roof darkens part of them.
-        baked = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cells)
+        time, size_height = trn_light_inputs(companion_trn(Path(hg2_path)))
+        baked = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cells, time=time, size_height=size_height)
         region = trench_cells(result.carved, lightmap.shape)
         lightmap[region] = baked[region]
     cell_size = BZ_ZONE_WORLD_SIZE / cells

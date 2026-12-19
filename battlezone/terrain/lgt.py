@@ -170,10 +170,12 @@ def image_to_lgt(image: np.ndarray) -> np.ndarray:
 
 
 # --- Redux's own bake -------------------------------------------------------------
-# Fitted to the stock LGT/HG2 pairs in bzone.zfs (misn02/05/10, misns1/4/7): a sun due
-# east 80 degrees up, Lambert shading with no cast shadows, and
-# value = clip(360 * lambert - 106, 56, 255); the border block holds 56. It reproduces
-# the stock files to within 3-6 levels on average, which is why they never go below 56.
+# bake_redux_lgt below is the game's own generator (battlezone98redux.exe FUN_0077dcb0):
+# Redux keeps a map's .lgt only if it is (zones + 1) * 256**2 bytes, otherwise it bakes one
+# at load and writes it into the addon root. The sun comes from TRN [NormalView] Time;
+# terrain casts shadows. Verified byte-for-byte (max 1 level) against 9 game-written files.
+# lambert_shading and the constants below are the older fitted model (sun due east 80
+# degrees up, no shadows): the game's Time=1000..1259 case without shadows.
 REDUX_SUN_AZIMUTH_DEG = 90.0
 REDUX_SUN_ALTITUDE_DEG = 80.0
 REDUX_LGT_SCALE = 360.0
@@ -207,23 +209,148 @@ def lambert_shading(heights: np.ndarray, zones_x: int, zones_z: int, cell_zone_s
     return shade
 
 
-def bake_redux_lgt(heights: np.ndarray, zones_x: int, zones_z: int, cell_zone_size: int = 256) -> np.ndarray:
-    """An LGT lit the way Redux's stock maps are (the REDUX_* constants above)."""
-    shade = lambert_shading(heights, zones_x, zones_z, cell_zone_size)
-    return np.clip(np.rint(REDUX_LGT_SCALE * shade + REDUX_LGT_OFFSET), REDUX_LGT_FLOOR, 255).astype(np.uint8)
+# Sun angle from vertical by (((Time // 100) + 2) % 24 * 8) // 24 (table at 0x8ed6e8).
+_GAME_SUN_ANGLES = (0.5235988, 1.2217305, 1.3089969, 0.9599311,
+                    0.17453292, 0.7853982, 1.2217305, 1.3089969)
+REDUX_DEFAULT_TIME = 1200
 
 
-def rebake_lgt_file(hg2_path, lgt_path) -> np.ndarray:
-    """Write ``lgt_path`` baked from ``hg2_path``, keeping the existing file's cells per zone (default 256)."""
+def _c_div(a: int, b: int) -> int:
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+def _c_mod(a: int, b: int) -> int:
+    return a - _c_div(a, b) * b
+
+
+def game_sun_vector(time: int) -> tuple[float, float]:
+    """(Lx, Ly) of the game's light-map sun for a TRN Time value (Lz is 0: the sun moves east-west)."""
+    f32 = np.float32
+    idx = _c_div(_c_mod(_c_div(int(time), 100) + 2, 24) * 8, 24)
+    half = f32(f32(_GAME_SUN_ANGLES[idx]) * f32(0.5))
+    s, c = f32(np.sin(half)), f32(np.cos(half))
+    return float(f32(f32(s * f32(2.0)) * c)), float(f32(f32(1.0) - f32(f32(s * f32(2.0)) * s)))
+
+
+def _atoi(value: str | None, default: int) -> int:
+    import re
+    if value is None:
+        return default
+    m = re.match(r"\s*[-+]?\d+", value)
+    return int(m.group()) if m else 0
+
+
+def _atof(value: str | None, default: float) -> float:
+    import re
+    if value is None:
+        return default
+    m = re.match(r"\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?", value)
+    return float(m.group()) if m else 0.0
+
+
+def trn_light_inputs(trn_path) -> tuple[int, float]:
+    """(Time, [Size] Height) the game's light-map bake reads from a TRN; defaults when absent."""
+    from battlezone.terrain.trn import TRNDocument
+
+    if trn_path is None or not Path(trn_path).is_file():
+        return REDUX_DEFAULT_TIME, 0.0
+    doc = TRNDocument.read(trn_path)
+    clean = lambda v: None if v is None else v.strip().strip('"')
+    return (_atoi(clean(doc.get("NormalView", "Time")), REDUX_DEFAULT_TIME),
+            _atof(clean(doc.get("Size", "Height")), 0.0))
+
+
+def companion_trn(path) -> Path | None:
+    """The same-stem .trn beside an .hg2/.lgt (any case), or None."""
+    path = Path(path)
+    try:
+        for candidate in path.parent.iterdir():
+            if candidate.is_file() and candidate.suffix.casefold() == ".trn" and candidate.stem.casefold() == path.stem.casefold():
+                return candidate
+    except OSError:
+        pass
+    return None
+
+
+def game_lightmap(heights: np.ndarray, time: int = REDUX_DEFAULT_TIME, size_height: float = 0.0) -> np.ndarray:
+    """The game's light map at one cell per height sample (south-first, like ``HG2Map.heights``)."""
+    f32 = np.float32
+    full = np.asarray(heights).astype(np.int64) & 0xFFF
+    h, w = full.shape
+    lx, ly = game_sun_vector(time)
+    dummy = (int(f32(size_height) / 0.1) & 0xFFFF) & 0xFFF   # height read off the map edge
+    hp = np.full((h + 2, w + 2), dummy, dtype=np.int64)
+    hp[1:-1, 1:-1] = full
+    hf = (hp.astype(np.float64) * 0.02).astype(np.float32).astype(np.float64)
+
+    def s(dx, dz):
+        return hf[1 + dz:1 + dz + h, 1 + dx:1 + dx + w]
+    c = s(0, 0)
+    d12, d13, d14, d15, d16, d17 = s(-1, -1) - c, s(0, -1) - c, s(1, 0) - c, s(1, 1) - c, s(0, 1) - c, s(-1, 0) - c
+    rs = lambda v: 1.0 / np.sqrt(v)
+    w1 = rs((d13 - d12) ** 2 + d13 * d13 + 1.0)
+    w2 = rs(d14 * d14 + d13 * d13 + 1.0)
+    w3 = rs(d14 * d14 + (d15 - d14) ** 2 + 1.0)
+    w4 = rs((d15 - d16) ** 2 + d16 * d16 + 1.0)
+    w5 = rs(d17 * d17 + d16 * d16 + 1.0)
+    w6 = rs(d17 * d17 + (d17 - d12) ** 2 + 1.0)
+    nx = ((((d13 - d12) * w1 + d14 * w2 + d14 * w3 + (d15 - d16) * w4) - d17 * w5) - d17 * w6).astype(f32)
+    ny = (((((w1 - w2) - w3) - w4) - w5) - w6).astype(f32)
+    nz = ((-d13 * w1 - d13 * w2) + (d15 - d14) * w3 + d16 * w4 + d16 * w5 + (d17 - d12) * w6).astype(f32)
+    inv = (-rs(nx.astype(np.float64) ** 2 + ny.astype(np.float64) ** 2 + nz.astype(np.float64) ** 2)).astype(f32)
+    dot = (nx * inv).astype(f32).astype(np.float64) * lx + (ny * inv).astype(f32).astype(np.float64) * ly
+    out = np.where(dot < 0.00390625, 0, np.where(dot <= 0.99609375, (dot * 256.0).astype(np.int64), 255))
+
+    # Cast shadows (FUN_00783630): march along x on integer heights.
+    if ly <= 0.999:
+        step = f32(f32(f32(ly) * f32(5.0)) / f32(f32(lx) * f32(0.1)))
+        if lx > 0:
+            line = (full[:, w - 1].astype(f32) - step).astype(f32)
+            line = (line - step).astype(f32)                 # the game decrements twice before x = w-2
+            for x in range(w - 2, -1, -1):
+                hv = full[:, x].astype(f32)
+                shadowed = line > hv
+                out[shadowed, x] = 0
+                line = (np.where(shadowed, line, hv) - step).astype(f32)
+        else:
+            line = (full[:, 0].astype(f32) + step).astype(f32)
+            for x in range(1, w):
+                hv = full[:, x].astype(f32)
+                shadowed = hv < line
+                out[shadowed, x] = 0
+                line = (np.where(shadowed, line, hv) + step).astype(f32)
+    return np.maximum(out, REDUX_LGT_FLOOR).astype(np.uint8)
+
+
+def bake_redux_lgt(heights: np.ndarray, zones_x: int, zones_z: int, cell_zone_size: int = 256, *,
+                   time: int = REDUX_DEFAULT_TIME, size_height: float = 0.0) -> np.ndarray:
+    """The light map Redux itself bakes for this terrain (pass the TRN's Time and [Size] Height,
+    see :func:`trn_light_inputs`). Redux only accepts 256 cells per zone; 128 averages it down."""
+    light = game_lightmap(heights, time, size_height)
+    h, w = light.shape
+    if w % int(zones_x) or h % int(zones_z) or w // int(zones_x) != h // int(zones_z):
+        raise ValueError("heights do not divide into the zone counts")
+    samples = w // int(zones_x)
+    if samples == cell_zone_size:
+        return light
+    if samples % cell_zone_size == 0:
+        f = samples // cell_zone_size
+        return np.rint(light.reshape(h // f, f, w // f, f).mean(axis=(1, 3))).astype(np.uint8)
+    if cell_zone_size % samples == 0:
+        f = cell_zone_size // samples
+        return np.repeat(np.repeat(light, f, axis=0), f, axis=1)
+    raise ValueError(f"{cell_zone_size} cells per zone do not fit {samples} samples per zone")
+
+
+def rebake_lgt_file(hg2_path, lgt_path, trn_path=None, cell_zone_size: int = 256) -> np.ndarray:
+    """Write ``lgt_path`` as Redux bakes it from ``hg2_path``, at the 256 cells per zone Redux requires
+    (a smaller file makes the game re-bake at load and write a stray copy into the addon root).
+    The sun time comes from ``trn_path`` or the same-stem .trn beside the HG2."""
     from battlezone.terrain.hg2 import HG2Map
 
     hg2 = HG2Map.read(hg2_path)
-    cells = 256
-    if Path(lgt_path).is_file():
-        try:
-            cells = read_lgt(lgt_path, hg2.zones_x, hg2.zones_z)[3]
-        except ValueError:
-            pass
-    baked = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cells)
+    time, size_height = trn_light_inputs(trn_path if trn_path is not None else companion_trn(hg2_path))
+    baked = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cell_zone_size, time=time, size_height=size_height)
     write_lgt(lgt_path, baked, hg2.zones_x, hg2.zones_z, border=REDUX_LGT_FLOOR)
     return baked
