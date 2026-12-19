@@ -15,6 +15,12 @@ import json
 # The map writer the uploader uses needs the real PIL and SciPy, so it is
 # imported before the stubs go in; otherwise it would keep the stubs for good.
 import bztoolbox.modules.world.new_map  # noqa: E402,F401
+# qrcode probes find_spec('PIL') at import; a MagicMock PIL has no __spec__,
+# so import it for real before the stubs go in.
+try:
+    import qrcode  # noqa: E402,F401
+except ImportError:
+    pass
 
 _HEADLESS_STUBS = {name: MagicMock() for name in (
     'tkinter', 'tkinter.ttk', 'tkinter.filedialog', 'tkinter.messagebox',
