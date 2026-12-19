@@ -24,7 +24,7 @@ import numpy as np
 
 from battlezone.images.sprites import read_sta
 from battlezone.terrain.hg2 import HG2Map
-from battlezone.terrain.lgt import bake_redux_lgt, read_lgt
+from battlezone.terrain.lgt import bake_redux_lgt, companion_trn, read_lgt, trn_light_inputs
 from battlezone.terrain.mat import defined_slots, mat_slot_usage
 from battlezone.terrain.trn import TRNDocument
 
@@ -70,7 +70,11 @@ def assess_lgt(hg2_path: Path, lgt_path: Path | None):
     if len(np.unique(light)) <= 2:
         return ("lgt-flat", "warning", f"Light map is flat (every cell {int(light.flat[0])}): the terrain gets no "
                 "shading")
-    expected = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cells)
+    if cells != 256:
+        return ("lgt-resolution", "warning", f"Light map has {cells} cells per zone; Redux only keeps 256, so it "
+                "re-lights the map at load and writes its own copy into the addon root, where it outlives the pack")
+    time, size_height = trn_light_inputs(companion_trn(hg2_path))
+    expected = bake_redux_lgt(hg2.heights, hg2.zones_x, hg2.zones_z, cells, time=time, size_height=size_height)
     if expected.std() == 0:
         return None                                     # flat terrain: nothing to compare against
     correlation = _correlation(light, expected)
@@ -85,6 +89,7 @@ _LGT_SUGGESTIONS = {
     "lgt-missing": "Add one: the fix or `bztoolbox terrain relight` bakes it from the HG2.",
     "lgt-size": "Rebake it from the HG2.",
     "lgt-flat": "Rebake it from the HG2.",
+    "lgt-resolution": "Rebake it from the HG2 (the fix or `bztoolbox terrain relight` writes 256 cells per zone).",
     "lgt-mismatch": "Rebake it from the HG2, unless the light map is deliberately different (a story effect).",
 }
 

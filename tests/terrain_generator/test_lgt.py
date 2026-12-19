@@ -29,7 +29,7 @@ class LgtTests(unittest.TestCase):
         flat = np.full((256, 256), 1000, dtype=np.int64)
         lit = compute_redux_lgt(flat, 1, 1)
         self.assertEqual(lit.shape, (256, 256))
-        self.assertTrue(np.all(lit == 249))                     # 360 * sin(80 deg) - 106 = 248.5
+        self.assertTrue(np.all(lit[1:-1, 1:-1] == 252))         # game: int(256 * cos(10 deg)) at Time 1200
         cliff = np.zeros((256, 256), dtype=np.int64)
         cliff[:, 128:] = 4000                                   # a wall facing west, away from the east sun
         shaded = compute_redux_lgt(cliff, 1, 1)

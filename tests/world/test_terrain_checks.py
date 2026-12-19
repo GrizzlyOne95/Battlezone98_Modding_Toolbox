@@ -65,6 +65,38 @@ class LightMapCheckTests(unittest.TestCase):
             self.assertEqual([Path(p).name for p in dry.rebaked], ["good.lgt"])
 
 
+    def test_half_resolution_light_map_is_rebaked_at_256(self):
+        # Redux keeps only (zones + 1) * 256**2 byte light maps; a 1.5-size one makes the game
+        # re-bake at load and write a stray copy into the addon root.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _map(root, "half", 1)
+            write_lgt(root / "half.lgt", bake_redux_lgt(_terrain(1), 1, 1, 128), 1, 1, border=56)
+            self.assertEqual(self.rules(root), [("lgt-resolution", "half.lgt")])
+            fixes = [(i.path, i.line, i.fix) for i in validate_project(root, ["lgt"]).issues if i.fix]
+            apply_fixes(root, fixes, None)
+            self.assertEqual((root / "half.lgt").stat().st_size, 2 * 256 * 256)
+            self.assertEqual(self.rules(root), [])
+
+
+class GameBakeTests(unittest.TestCase):
+    def test_sun_follows_trn_time(self):
+        from battlezone.terrain.lgt import game_sun_vector
+        noon, dawn = game_sun_vector(1200), game_sun_vector(645)
+        self.assertAlmostEqual(noon[1], np.cos(np.radians(10)), places=5)   # 80 degrees up
+        self.assertGreater(dawn[0], noon[0])                                 # low sun from the east
+        self.assertEqual(game_sun_vector(1259), noon)
+
+    def test_low_sun_casts_terrain_shadows(self):
+        heights = np.full((256, 256), 1000, np.uint16)
+        heights[:, 200:210] = 3000                                           # a north-south wall
+        noon = bake_redux_lgt(heights, 1, 1, time=1200)
+        dawn = bake_redux_lgt(heights, 1, 1, time=645)
+        self.assertTrue((dawn[2:-2, 150:195] == 56).all())                      # in the wall's shadow
+        self.assertTrue((noon[2:-2, 150:185] > 56).all())                     # a high sun casts a short shadow
+        self.assertTrue((dawn[2:-2, 230:-2] > 56).all())                      # sun side stays lit (edges read off-map height)
+
+
 class TileAndSpriteCheckTests(unittest.TestCase):
     TRN = "[Sky]\r\nSunTexture={sun}\r\n{atlas}[TextureType0]\r\nSolidA0 = XX00SA0.MAP\r\n"
 
