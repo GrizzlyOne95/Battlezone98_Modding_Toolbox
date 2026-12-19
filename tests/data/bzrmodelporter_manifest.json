@@ -1,5 +1,5 @@
 {
-  "source": "BZRModelPorter by DivisionByZero (verbatim copy; sha256 of each vendored file)",
+  "source": "BZRModelPorter by DivisionByZero. files = sha256 of each original file; patched = sha256 of the toolbox-patched version (see battlezone/meshes/bzrmodelporter_PATCHES.md)",
   "files": {
     "battlezone/meshes/port_models.py": "4a6bfb0be207337d8b8abc840ae86078800e1bcf9868be9043ef687ef4cc7fe8",
     "battlezone/meshes/bzrmodelporter_notes.txt": "555cb1b7a7c7329b146ea0ac22589f30473c9bc8aac418051b8c789b6df9aa36",
@@ -24,5 +24,11 @@
     "battlezone/meshes/bzrmodelporter/ogre/ogreskeleton_serializer.py": "7354a8ad0a0ad67b22243bf8b666bbe5a69a29a02d775fd5bbe38d7d0308e972",
     "battlezone/meshes/bzrmodelporter/spacial.py": "38441e6bc0661edf65d6cd51244645ed6aa0891f625803ad89f90bfb8cb99913",
     "battlezone/meshes/bzrmodelporter/utils.py": "c7f70817735c41aba7aad390021fda26d29a4f26c7176c96ab35386bb5902f01"
+  },
+  "patched": {
+    "battlezone/meshes/port_models.py": "6ea1ed45b5ef982a46ac379416d1541bcfff9e0a2cb3745361da206b76664a65",
+    "battlezone/meshes/bzrmodelporter/bz/bzbwd2.py": "57778fca36f7bfdbd0d85891dcdf7fefb605562073d16e8b4003ed0a16f85235",
+    "battlezone/meshes/bzrmodelporter/bz/bzbwd2_serializer.py": "28deb1431622f6642eac83cedacbe80420ff49888407577988929c3300b6ea36",
+    "battlezone/meshes/bzrmodelporter/bzportmodels.py": "747ea7f01d8f7dbff28dbddc322022852017be51777b621125bb9288f2bc5ebc"
   }
 }

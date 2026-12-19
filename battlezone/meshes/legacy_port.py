@@ -1,8 +1,11 @@
 """Port Battlezone 1.5 models to Redux with BZRModelPorter (DivisionByZero).
 
-BZRModelPorter is vendored unchanged: ``battlezone/meshes/port_models.py`` and
-``battlezone/meshes/bzrmodelporter/``. This module never converts anything
-itself. It only
+BZRModelPorter is vendored: ``battlezone/meshes/port_models.py`` and
+``battlezone/meshes/bzrmodelporter/``, with the small patches listed in
+``battlezone/meshes/bzrmodelporter_PATCHES.md`` (bug fixes plus the options the
+toolbox's earlier porter had). ``exact=True`` / ``--exact`` switches every
+behaviour change off and reproduces the original porter byte for byte. This
+module never converts anything itself. It only
 
 * maps the toolbox's options onto ``port_models.py`` flags,
 * resolves resources: stock parts and textures that are not beside the model
@@ -11,8 +14,8 @@ itself. It only
 * runs ``port_models.py`` exactly as a user would (``--config`` with the
   ``.act`` palette and the resource folders, ``--dest`` with the output).
 
-So the output is byte-identical to running the original porter with the same
-inputs, options and resource folders.
+With ``exact`` the output is byte-identical to running the original porter with
+the same inputs, options and resource folders.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ import contextlib
 import importlib.util
 import io
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -84,6 +88,13 @@ class PortSettings:
     bounds_mult: Optional[Sequence[float]] = None
     only_once: bool = False
     no_write: bool = False
+    # Patched-porter options (see bzrmodelporter_PATCHES.md); ignored by the porter when ``exact``.
+    exact: bool = False                          # reproduce the original porter byte for byte
+    normal_mode: Optional[str] = None            # None = porter default (correct), or "correct" / "none" / "flip"
+    normals: Optional[str] = None                # None = stored, or "stored" / "smooth" / "flat"
+    bands: Optional[Sequence[int]] = None        # VDF/SDF bands (lod*4 + rep); None = VDF 0,4 / SDF 0
+    material_names: Optional[str] = None         # None = "porter", or "model" / "texture"
+    texture_format: Optional[str] = None         # None = "dds", or "png" / "none"
 
     def flags(self) -> List[str]:
         out: List[str] = []
@@ -126,6 +137,15 @@ class PortSettings:
             out.append("--onlyonce")
         if self.no_write:
             out.append("--nowrite")
+        if self.exact:
+            out.append("--exact")
+            return out
+        value("--normalmode", self.normal_mode.upper() if self.normal_mode else None)
+        value("--normals", self.normals.lower() if self.normals else None)
+        if self.bands is not None:
+            out.extend(["--bands", ",".join(str(int(b)) for b in self.bands)])
+        value("--materialnames", self.material_names.lower() if self.material_names else None)
+        value("--texformat", self.texture_format.lower() if self.texture_format else None)
         return out
 
 
@@ -137,6 +157,61 @@ class PortRun:
     log: str = ""
     written: List[Path] = field(default_factory=list)
     staged: List[str] = field(default_factory=list)   # files taken from the 1.5 archives
+    planned: List[str] = field(default_factory=list)  # files a --nowrite run would have written
+    warnings: List[str] = field(default_factory=list)
+    report: List[str] = field(default_factory=list)   # what the porter decided, one line each
+
+    def summary(self) -> str:
+        """The porter's decisions (person/cockpit/submeshes), warnings and files, as plain text."""
+        lines = [f"{self.source.name}: {'ported' if self.ok else 'nothing ported'} -> {self.out_dir}", *self.report]
+        lines += [f"  warning: {w}" for w in self.warnings]
+        if self.staged:
+            lines.append(f"  from the 1.5 archives: {', '.join(self.staged)}")
+        if self.planned:
+            lines.append("  dry run, would write: " + ", ".join(Path(p).name for p in self.planned))
+        elif self.written:
+            lines.append("  wrote: " + ", ".join(p.name for p in self.written))
+        return "\n".join(lines)
+
+
+_REPORT_PATTERNS = (
+    (re.compile(r"^classLabel: (.+)$"), "  ODF {0}"),
+    (re.compile(r"^Is Pilot: (.+)$"), "  person: {0}"),
+    (re.compile(r"^Is Skeletally Animated: (.+)$"), "  skeletal animations: {0}"),
+    (re.compile(r"^Use Scope: (.+)$"), "  scope: {0}"),
+    (re.compile(r"^Seperate cockpit files: (.+)$"), "  separate cockpit files: {0}"),
+    (re.compile(r"^Turret cockpit detected.*$"), "  turret cockpit detected"),
+    (re.compile(r"^Build submesh (.+?); Material: (.+)$"), "  submesh {0}: material {1}"),
+    (re.compile(r"^Vertex count: (\d+), Tri count: (\d+)$"), "    {0} vertices, {1} triangles"),
+    (re.compile(r"^(\d+ inverted face-vertex normals .*)$"), "  {0}"),
+    (re.compile(r"^ > (Correcting normals)$"), "  {0}"),
+)
+_WARNING_PATTERNS = (re.compile(r"^(Could not find .+)$"), re.compile(r"^(Failed to .+)$"), re.compile(r"^(WARNING: .+)$"),
+                     re.compile(r"^!! (Error handling file .+)$"), re.compile(r"^(Invalid filepath.+)$"))
+
+
+def parse_log(log: str):
+    """(report lines, warnings, files written, files a dry run would write) from the porter's output."""
+    report: List[str] = []
+    warnings: List[str] = []
+    written: List[str] = []
+    planned: List[str] = []
+    for raw in log.splitlines():
+        line = raw.rstrip()
+        for pattern, template in _REPORT_PATTERNS:
+            match = pattern.match(line)
+            if match:
+                report.append(template.format(*match.groups()))
+                break
+        for pattern in _WARNING_PATTERNS:
+            match = pattern.match(line)
+            if match and match.group(1) not in warnings:
+                warnings.append(match.group(1))
+        if line.startswith("Written to "):
+            written.append(line[len("Written to "):])
+        elif line.startswith("*File write suppressed* "):
+            planned.append(line[len("*File write suppressed* "):])
+    return report, warnings, written, planned
 
 
 # ---------------------------------------------------------------------------
@@ -318,8 +393,9 @@ def port_file(path: Union[str, Path], out_dir: Union[str, Path], settings: Optio
     after = _snapshot(out_dir)
     written = sorted(p for p, stat in after.items() if before.get(p) != stat)
     failed = any(marker in log for marker in _FAILURE_MARKERS)
+    report, warnings, _logged_written, planned = parse_log(log)
     ok = not failed and (bool(written) or settings.no_write or settings.only_once)
-    return PortRun(path, out_dir, ok, log, written, res.staged)
+    return PortRun(path, out_dir, ok, log, written, res.staged, planned, warnings, report)
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +432,9 @@ def build_parser():
     parser.add_argument("--act", "--palette", dest="palette",
                         help=".act file or stock palette name for indexed .map files (default moon.act)")
     parser.add_argument("--config", help="a BZRModelPorter config file (line 1 .act, then resource folders)")
-    parser.add_argument("--headlights", action="store_true", help="create headlights automatically")
+    parser.add_argument("--headlights", action="store_true",
+                        help="create headlights automatically (the default here, unless --exact)")
+    parser.add_argument("--no-headlights", action="store_true", help="do not create headlights")
     parser.add_argument("--person", choices=tri, default="auto", type=str.lower, help="force person (pilot)")
     parser.add_argument("--turret", choices=tri, default="auto", type=str.lower, help="force turret")
     parser.add_argument("--cockpit", choices=tri, default="auto", type=str.lower,
@@ -380,13 +458,46 @@ def build_parser():
     parser.add_argument("--onlyonce", "--skip-existing", dest="onlyonce", action="store_true",
                         help="don't port when the mesh is already in the target directory")
     parser.add_argument("--nowrite", "--dry-run", dest="nowrite", action="store_true",
-                        help="suppress file writing (for testing)")
+                        help="suppress file writing (for testing); prints the files it would write")
+    parser.add_argument("--verbose", action="store_true", help="also print the porter's full log")
+    parser.add_argument("--exact", action="store_true",
+                        help="reproduce the original BZRModelPorter byte for byte: no bug fixes, headlights off "
+                             "unless --headlights, and none of the options below")
+    parser.add_argument("--normalmode", "--normal-mode", dest="normalmode", default=None, type=str.lower,
+                        choices=("correct", "none", "flip"),
+                        help="correct: flip a part's normals when most disagree with its winding (default); "
+                             "none: as stored; flip: always invert")
+    parser.add_argument("--normals", default=None, type=str.lower, choices=("stored", "smooth", "flat"),
+                        help="stored: the GEO's normals (default); smooth: averaged per position; flat: per face")
+    parser.add_argument("--bands", help="comma-separated VDF/SDF bands to port, band = lod*4 + rep (default VDF 0,4; "
+                                        "SDF 0). 0 is the model, 4 the cockpit; another band replaces the model "
+                                        "(8 = low-poly)")
+    parser.add_argument("--materialnames", "--material-names", dest="materialnames", default=None, type=str.lower,
+                        choices=("porter", "model", "texture"),
+                        help="porter: <model>_BZBase_<texture> and <texture>_D (default); model: <model>_<texture> "
+                             "for both (cannot clash with stock); texture: the legacy texture name, as stock does")
+    parser.add_argument("--texformat", "--format", dest="texformat", default=None, type=str.lower,
+                        choices=("dds", "png", "none"), help="diffuse texture format (default dds; none: no textures)")
     return parser
 
 
+def parse_bands(text: Optional[str]) -> Optional[List[int]]:
+    """``"0,4"`` -> ``[0, 4]``; None/empty -> None. Raises ValueError outside 0-27."""
+    if not text:
+        return None
+    bands = [int(b) for b in text.replace(" ", "").split(",") if b]
+    if not bands or any(b < 0 or b > 27 for b in bands):
+        raise ValueError(f"--bands: bands are 0-27 (lod*4 + rep); got {text!r}")
+    return bands
+
+
 def settings_from_args(args) -> PortSettings:
+    # The toolbox's earlier porter added headlight bones unless told not to; the original porter needs --headlights.
+    headlights = args.headlights or not (args.no_headlights or args.exact)
     return PortSettings(
-        name=args.name, suffix=args.suffix, headlights=args.headlights, person=_ternary(args.person),
+        exact=args.exact, normal_mode=args.normalmode, normals=args.normals, bands=parse_bands(args.bands),
+        material_names=args.materialnames, texture_format=args.texformat,
+        name=args.name, suffix=args.suffix, headlights=headlights, person=_ternary(args.person),
         turret=_ternary(args.turret), cockpit=_ternary(args.cockpit), skeletal_anims=_ternary(args.skeletalanims),
         scope=_ternary(args.scope), scope_type=args.scopetype, scope_nation=args.scopenation,
         scope_screen=args.scopescreen, scope_gun=args.scopegun, scope_transform=args.scopetransform,
@@ -407,6 +518,7 @@ def main(argv: Optional[Sequence[str]] = None,
         parser.error("--name needs a single input file")
     try:
         palette_act_bytes(args.palette)
+        parse_bands(args.bands)
     except ValueError as exc:
         parser.error(str(exc))
     game15 = args.game15
@@ -421,10 +533,11 @@ def main(argv: Optional[Sequence[str]] = None,
         out = Path(args.out) if args.out else f.with_name(f.stem.lower() + "_redux")
         run = port_file(f, out, settings, search=args.textures, archives=archives, palette=args.palette,
                         config=args.config)
-        print(run.log, end="" if run.log.endswith("\n") else "\n")
-        if run.staged:
-            print(f"  from the 1.5 archives: {', '.join(run.staged)}")
+        if args.verbose:
+            print(run.log, end="" if run.log.endswith("\n") else "\n")
+        print(run.summary())
         if not run.ok:
-            print(f"{f.name}: nothing ported")
+            if not args.verbose:
+                print(run.log[-1500:])
             failures += 1
     return 1 if failures else 0

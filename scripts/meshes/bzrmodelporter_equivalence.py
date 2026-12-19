@@ -9,6 +9,11 @@ palette and the ``--res`` folders) and the toolbox entry (``meshes port-legacy``
 with the same flags, palette and folders) into ``<out_dir>/original/<model>``
 and ``<out_dir>/toolbox/<model>``, then compares every output file byte for
 byte. Exit code 1 if any model differs or either side wrote nothing.
+
+The toolbox side runs with ``--exact`` (the patched porter's switch that turns
+every behaviour change off), so it must match the original on every model.
+``--keep-original`` reuses an earlier run's ``original/`` output (the original
+porter does not change), which halves the run time.
 """
 
 from __future__ import annotations
@@ -36,6 +41,8 @@ def main(argv=None) -> int:
     ap.add_argument("original")
     ap.add_argument("out")
     ap.add_argument("--act", required=True, help=".act palette (config line 1 / --palette)")
+    ap.add_argument("--keep-original", action="store_true", help="reuse <out_dir>/original from an earlier run")
+    ap.add_argument("--no-exact", action="store_true", help="run the toolbox side without --exact (expect differences)")
     ap.add_argument("--res", action="append", default=[], help="resource folder (repeatable)")
     ap.add_argument("flags", nargs="*", help="extra port_models.py flags, after --")
     args = ap.parse_args(argv)
@@ -54,9 +61,12 @@ def main(argv=None) -> int:
         dest_orig, dest_tool = out / "original" / tag, out / "toolbox" / tag
         dest_orig.mkdir(parents=True, exist_ok=True)
         dest_tool.mkdir(parents=True, exist_ok=True)
-        subprocess.run([sys.executable, str(script), *args.flags, "--config", str(config), "--dest", str(dest_orig),
-                        str(model)], cwd=original, capture_output=True)
+        if not (args.keep_original and any(dest_orig.iterdir())):
+            subprocess.run([sys.executable, str(script), *args.flags, "--config", str(config), "--dest",
+                            str(dest_orig), str(model)], cwd=original, capture_output=True)
         argv_tool = [*args.flags, "--palette", str(Path(args.act).resolve()), "--dest", str(dest_tool)]
+        if not args.no_exact:
+            argv_tool.append("--exact")
         for res in args.res:
             argv_tool += ["--textures", str(Path(res).resolve())]
         with contextlib.redirect_stdout(io.StringIO()):
