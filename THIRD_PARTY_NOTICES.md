@@ -70,7 +70,9 @@ is not needed for any conversion.
 `battlezone/meshes/port_models.py`, `battlezone/meshes/bzrmodelporter/`,
 `battlezone/meshes/bzrmodelporter_notes.txt` and
 `battlezone/meshes/bzrmodelporter_config.cfg` are BZRModelPorter by
-DivisionByZero, included verbatim with the author's permission; not
-MIT-licensed by this repository. No license is claimed for it here. It is the
+DivisionByZero, included with the author's permission; not
+MIT-licensed by this repository. Bug fixes and options added by the toolbox
+are listed in `battlezone/meshes/bzrmodelporter_PATCHES.md` (re-implemented from the described behaviour of the GPL fork in BZ98RBlenderToolKit; no
+large blocks were copied, and the small fixes follow its logic). No license is claimed for it here. It is the
 toolbox's only legacy-model porting backend; integrity is checked by
 `tests/data/bzrmodelporter_manifest.json`.

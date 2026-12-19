@@ -20,8 +20,9 @@ use.
 ## BZRModelPorter
 
 `battlezone/meshes/port_models.py` and `battlezone/meshes/bzrmodelporter/` are
-BZRModelPorter by DivisionByZero, included verbatim with the author's
-permission; not MIT-licensed by this repository (no license is claimed for it).
+BZRModelPorter by DivisionByZero, included with the author's permission and
+patched only as listed in `battlezone/meshes/bzrmodelporter_PATCHES.md`; not
+MIT-licensed by this repository (no license is claimed for it).
 The rest of the repository stays MIT.
 
 ## Third-party components

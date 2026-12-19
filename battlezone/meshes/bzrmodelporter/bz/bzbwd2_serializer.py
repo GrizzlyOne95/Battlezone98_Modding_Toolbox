@@ -35,6 +35,23 @@ CURRENT_STREAM_POSITION = 1
 
 
 
+def _fixed_string(raw):
+	return raw.partition(b"\0")[0].decode('latin-1')
+
+def split_death_fields(raw):
+	'''Split the 26-byte SDFC death-name region into (animation, audio). Stock files use 13/13. When that leaves
+	the audio name empty but text follows the animation name (14/12 files), the audio name starts at that text.'''
+	animation, audio = _fixed_string(raw[:13]), _fixed_string(raw[13:])
+	if(not audio):
+		end = raw.find(b"\0")
+		if(end >= 0):
+			start = end
+			while(start < len(raw) and raw[start] == 0):
+				start += 1
+			if(13 < start < len(raw)):
+				animation, audio = _fixed_string(raw[:start]), _fixed_string(raw[start:])
+	return animation, audio
+
 class BWD2BaseSerializer(BZBaseSerializer):
 	def __init__(self, stream, endian='little'):
 		super().__init__(stream, endian)
@@ -55,6 +72,16 @@ class BWD2BaseSerializer(BZBaseSerializer):
 	
 	def seek_next_chunk(self):
 		self.stream.seek(self.current_chunk_addr + self.current_chunk_size, START_OF_STREAM)
+	
+	def skip_exit_chunks(self, chunk_name):
+		# Modding Toolbox patch: the original skipped a fixed 3/2/1/2 EXIT chunks, so a file with more of them
+		#   lost every chunk after (ANIM, COLP...). Skip them all; the bound only guards a corrupt chunk size.
+		for _ in range(256):
+			if(chunk_name != "EXIT"):
+				break
+			self.seek_next_chunk()
+			chunk_name = self.read_chunk_header()
+		return chunk_name
 	
 	#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#-#
 	#-# Read Methods
@@ -266,12 +293,7 @@ class VDFSerializer(BWD2BaseSerializer):
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		for _ in range(3):
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		if(chunk_name == "VGEO"):
 			self.read_vgeo(vdf)
 			self.seek_next_chunk()
@@ -289,12 +311,7 @@ class VDFSerializer(BWD2BaseSerializer):
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		for _ in range(2):
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 			
 		if(chunk_name == "COLP"):
 			colp = CollisionPlanes()
@@ -303,21 +320,14 @@ class VDFSerializer(BWD2BaseSerializer):
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		if(chunk_name == "EXIT"):     # Unknown how many EXIT chunks are acceptable here
-			self.seek_next_chunk()
-			chunk_name = self.read_chunk_header()
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 			
 		if(chunk_name == "SPCS"):
 			self.read_spcs(vdf)
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		for _ in range(2):            # Unknown how many EXIT chunks are acceptable here
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		
 		return vdf
 	
@@ -611,12 +621,7 @@ class SDFSerializer(BWD2BaseSerializer):
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		for _ in range(3):
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		
 		if(chunk_name == "SGEO"):
 			self.read_sgeo(sdf)
@@ -630,23 +635,11 @@ class SDFSerializer(BWD2BaseSerializer):
 			self.seek_next_chunk()
 			chunk_name = self.read_chunk_header()
 		
-		for _ in range(2):
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		
-		if(chunk_name == "EXIT"):     # Unknown how many EXIT chunks are acceptable here
-			self.seek_next_chunk()
-			chunk_name = self.read_chunk_header()
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		
-		for _ in range(2):            # Unknown how many EXIT chunks are acceptable here
-			if(chunk_name == "EXIT"):
-				self.seek_next_chunk()
-				chunk_name = self.read_chunk_header()
-			else:
-				break
+		chunk_name = self.skip_exit_chunks(chunk_name)   # Modding Toolbox patch: any number of EXIT chunks
 		
 		return sdf
 		
@@ -655,8 +648,9 @@ class SDFSerializer(BWD2BaseSerializer):
 		sdf.struct_class = self.read_uint()
 		sdf.lod_dist_list[:] = self.read_float_array(5)
 		sdf.ddr = self.read_uint()  # Type?
-		sdf.death_animation = self.read_string(13)
-		sdf.death_audio = self.read_string(13)
+		# Modding Toolbox patch: stock files split the 26-byte region 13/13, CR's files 14/12 (the audio name was lost).
+		raw = self.read_raw(26)
+		sdf.death_animation, sdf.death_audio = split_death_fields(raw)
 	
 	def read_sgeo(self, sdf):
 		geo_count = self.read_uint()

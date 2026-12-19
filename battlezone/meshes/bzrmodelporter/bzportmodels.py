@@ -64,6 +64,25 @@ cockpit_suffix_map = {
 
 MaterialInfo = namedtuple("MaterialInfo", "name super_name tex_name")
 
+
+# Modding Toolbox patch (see bzrmodelporter_PATCHES.md): output naming for --materialnames / --texformat.
+# With the default settings these return exactly what the original hard-coded.
+def texture_out_stem(imodel, tex_name):
+	'''File stem of a diffuse texture written for `tex_name` (without "_D.<ext>").'''
+	if(imodel.settings.fixes_enabled() and tex_name != imodel.flat_name):
+		# A texture given with a directory or extension ("foo.tga") would have produced "foo.tga_D.dds".
+		tex_name = os.path.splitext(os.path.basename(tex_name))[0]
+	if(imodel.settings.material_names == 'model' and tex_name != imodel.flat_name):
+		return imodel.name + "_" + tex_name
+	return tex_name
+
+def texture_out_name(imodel, tex_name):
+	return texture_out_stem(imodel, tex_name) + "_D." + (imodel.settings.texture_format if imodel.settings.texture_format != 'none' else 'dds')
+
+def texture_write_enabled(settings):
+	return settings.texture_format != 'none'
+
+
 class InterModel:
 	'''Intermediary model.'''
 	
@@ -118,10 +137,16 @@ class InterModel:
 	
 	def create_igeom_from_geo(self, name, geo):
 		igeom = self.create_igeom(name)
+		igeom.normals_source = self.settings.normals
+		igeom.strip_map_ext = self.settings.fixes_enabled()
 		igeom.add_geo_faces(geo)
 		igeom.apply_geometry()
 		#igeom.restore_normals()
-		#igeom.correct_normals() # TODO: make configurable
+		# Modding Toolbox patch: normal correction is configurable (--normalmode), see correct_normals.
+		if(self.settings.normal_mode == 'CORRECT'):
+			igeom.correct_normals()
+		elif(self.settings.normal_mode == 'FLIP'):
+			igeom.vertex_array['normal'] *= -1
 		#igeom.normalize_normals()
 		return igeom
 	
@@ -166,8 +191,8 @@ class InterModel:
 		forward = ianim.forward
 		backward = not forward
 		dir = 1 if forward else -1
-		end_frame = ianim.start_frame + (ianim.framecount - 1)*dir
-		# TODO: What if framecount is 0? What if framecount is 1?
+		# Modding Toolbox patch: a zero-frame animation has no end frame (framecount - 1 was -1).
+		end_frame = ianim.start_frame + max(ianim.framecount - 1, 0)*dir
 		
 		#print("\n________________________")
 		#print(ianim.index, ianim.start_frame, end_frame, ianim.forward, ianim.framecount)
@@ -176,6 +201,10 @@ class InterModel:
 			return
 			
 		# Slice iobject single-timeline track into individual animation tracks
+		# Modding Toolbox patch: slices are local to this animation (they were stored on the iobject by animation
+		#   index, so a second animation with the same index inherited the previous one's slices).
+		translation_slices = {}
+		rotation_slices = {}
 		for iobject in self.iobject_list:
 			#print(f"  {iobject.name} ({len(iobject.anim_translations)}, {len(iobject.anim_rotations)})")
 			# # # # # # # # # # #
@@ -242,7 +271,7 @@ class InterModel:
 					tkf.prev = prev_tkf
 				prev_tkf = tkf
 			
-			iobject.anim_translation_slices[ianim.index] = track   # TODO: Take anim slices out of InterObject
+			translation_slices[iobject] = track
 			#print(f"    {len(track)}")
 			
 			# # # # # # # # #
@@ -252,7 +281,7 @@ class InterModel:
 			# TODO: include a setting in condition
 			if(iobject.is_eyepoint and self.settings.pov_movement_anim_rotations_disabled()
 			and ianim.index in {PERSON_ANIM_RUN_FORWARD, PERSON_ANIM_RUN_BACKWARD, PERSON_ANIM_STRAFE_LEFT, PERSON_ANIM_STRAFE_RIGHT}):
-				iobject.anim_rotation_slices[ianim.index] = track
+				rotation_slices[iobject] = track
 				continue
 			
 			# Initialize rkf_front to be immediately in front of (or equal to) start_frame
@@ -311,7 +340,7 @@ class InterModel:
 					rkf.prev = prev_rkf
 				prev_rkf = rkf
 			
-			iobject.anim_rotation_slices[ianim.index] = track
+			rotation_slices[iobject] = track
 			#print(f"    {len(track)}")
 		#print("  ================")
 		# Merge animation data (merge translation and rotation keyframes into one) and put into ibones
@@ -326,12 +355,12 @@ class InterModel:
 			track = InterAnimTrack()
 			
 			try:
-				tkf = iobject.anim_translation_slices[ianim.index][0]
-			except IndexError:
+				tkf = translation_slices[iobject][0]
+			except (IndexError, KeyError):
 				tkf = None
 			try:
-				rkf = iobject.anim_rotation_slices[ianim.index][0]
-			except IndexError:
+				rkf = rotation_slices[iobject][0]
+			except (IndexError, KeyError):
 				rkf = None
 			
 
@@ -448,7 +477,7 @@ class InterModel:
 		return None
 	
 	
-	def load_from_object(self, bwd2, obj, asset_resolver):
+	def load_from_object(self, bwd2, obj, asset_resolver, role=None):
 		if(obj.name.lower() == "null"):
 			return
 		
@@ -507,7 +536,9 @@ class InterModel:
 					geo=geo,
 				)
 				# Assign the geometry to the object appropriately
-				if(obj.lod == 0 and obj.rep == 0):
+				if(role is not None):   # Modding Toolbox patch: --bands picks the role of each band
+					type = role
+				elif(obj.lod == 0 and obj.rep == 0):
 					type = 'primary'
 				elif(obj.lod == 1 and obj.rep == 0):
 					type = 'cockpit'
@@ -516,7 +547,9 @@ class InterModel:
 		# Build intermediary bone
 		ibone = self.create_ibone(name=obj.name)
 		ibone.set_geometry(igeom)
-		if(obj.lod == 0 and obj.rep == 0):
+		if(role is not None):
+			ibone.type = role
+		elif(obj.lod == 0 and obj.rep == 0):
 			ibone.type = 'primary'
 		elif(obj.lod == 1 and obj.rep == 0):
 			ibone.type = 'cockpit'
@@ -574,8 +607,16 @@ class InterModel:
 			self.mat_map[mat_info.name] = mat_info
 	
 	def create_material(self, name, super_name, tex_name):
+		mat_name = self.name+"_"+name
+		# Modding Toolbox patch (--materialnames): the default keeps the original <model>_BZBase_<texture>.
+		if(self.settings.material_names != 'porter'):
+			cockpit = "_cockpit" if super_name == "BZBaseCockpit" else ""
+			if(self.settings.material_names == 'model'):
+				mat_name = self.name+"_"+tex_name+cockpit
+			else:
+				mat_name = tex_name+cockpit
 		mat_info = MaterialInfo(
-			name=self.name+"_"+name,
+			name=mat_name,
 			super_name=super_name,
 			tex_name=tex_name,
 		)
@@ -622,6 +663,13 @@ class InterModel:
 	
 	def get_pov_ibone(self):
 		# TODO: When there are multiple POV bones, which one is used?
+		if(self.settings.fixes_enabled()):
+			# Modding Toolbox patch: an eyepoint-class object is a POV whatever its name; the first one wins.
+			pov_bones = [ibone for ibone in self.ibone_list
+				if (ibone.iobject is not None and ibone.iobject.is_eyepoint) or ibone.name.lower()[5:8] == 'pov']
+			if(len(pov_bones) > 1):
+				print(f"WARNING: Multiple POV bones detected: {[b.name for b in pov_bones]}. Using the first one: {pov_bones[0].name}")
+			return pov_bones[0] if pov_bones else None
 		pov = None
 		for ibone in self.ibone_list:
 			if(ibone.name.lower()[5:8] == 'pov'):
@@ -708,7 +756,9 @@ class InterModel:
 		normal_array = buf0["normal"]
 		color_array  = buf1["color"]
 		uv_array     = buf1["uv"]
-		tri_array = np.empty((tri_count,), dtype=("<H", 3))  # TODO: Use "<I" if there are too many indices
+		# Modding Toolbox patch: more than 65535 vertices need 32-bit indices (they overflowed the 16-bit buffer).
+		use_32_bit = vertex_count > 65535
+		tri_array = np.empty((tri_count,), dtype=(("<I" if use_32_bit else "<H"), 3))
 		
 		# Fill the vertex data buffers and the triangle buffer
 		v0, v1 = 0, 0
@@ -735,7 +785,7 @@ class InterModel:
 		submesh.material_name = material_name
 		
 		submesh.index_count = 3*tri_count
-		submesh.indexes_32_bit = False    # The triangle buffer is 16-bits per index (currently hardcoded) TODO
+		submesh.indices_32_bit = use_32_bit    # (the original misspelled the attribute, so the flag never reached the serializer)
 		submesh.set_index_buffer(tri_array)
 		
 		# Create the geometry for the submesh (VertexData object)
@@ -988,6 +1038,8 @@ class InterGeometry:
 		
 		self.ibone = None
 		self.iobject = None
+		self.normals_source = 'stored'  # Modding Toolbox patch: stored, smooth or flat (--normals)
+		self.strip_map_ext = False      # Modding Toolbox patch: "cvfigh.map" -> "cvfigh" (was looked up as cvfigh.map.map)
 	
 	def begin_face(self, tex_name=None):
 		'''Begin construction of a face.
@@ -1117,25 +1169,21 @@ class InterGeometry:
 		#   flip them to the correct direction.
 		# I've encountered a custom sdf with inverted normals, which caused
 		#   faces to not light up correctly. This procedure fixes that issue.
+		#
+		# Modding Toolbox patch: the original took the cross product of the three vertex *normals*, which says
+		#   nothing about the face, and was never called. This compares each vertex normal with the face normal
+		#   from the triangle's positions (stored BZ normals agree with the GEO winding: the side the corners turn
+		#   towards, same as the plane normal) and flips the whole part when most of them disagree.
 		
-		inverted_count = 0
-		
-		# Loop through triangles and count the number of inverted normals
-		for i0, i1, i2 in self.tri_array:
-			n0, n1, n2 = (*map(Vector3.from_array_ruf, self.vertex_array['normal'][[i0, i1, i2]]),) # vertex normals
-			
-			# Vector orthogonal to the triangle, not necessarily unit length
-			orth = Vector3.triangle_cross(n0, n1, n2)
-			
-			# Positive dot product means the vertex normal points in roughly
-			#   the same direction as the triangle's true normal.
-			# Negative dot product means the opposite.
-			if(orth.dot(n0) < 0):
-				inverted_count += 1
-			if(orth.dot(n1) < 0):
-				inverted_count += 1
-			if(orth.dot(n2) < 0):
-				inverted_count += 1
+		if(len(self.tri_array) == 0):
+			return
+		corners = self.vertex_array['pos'][self.tri_array].astype(np.float64)       # (tris, 3 corners, xyz)
+		normals = self.vertex_array['normal'][self.tri_array].astype(np.float64)
+		face = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+		# Positive dot product means the vertex normal points in roughly
+		#   the same direction as the triangle's true normal.
+		# Negative dot product means the opposite.
+		inverted_count = int(np.count_nonzero(np.einsum('ti,tci->tc', face, normals) < 0))
 		
 		if(inverted_count > 0):
 			print(f"{inverted_count} inverted face-vertex normals detected out of {len(self.tri_array)*3} possible")
@@ -1213,13 +1261,46 @@ class InterGeometry:
 		vpos_array    = np.frombuffer(geo.vertex_pos_buffer,    dtype="<3f", count=geo.vert_count)
 		vnormal_array = np.frombuffer(geo.vertex_normal_buffer, dtype="<3f", count=geo.vert_count)
 		
+		# Modding Toolbox patch: --normals smooth/flat replace the stored vertex normals with ones built from
+		#   the faces (same sign convention as the stored normals: the side the corners turn towards).
+		face_normals = None
+		if(self.normals_source != 'stored'):
+			face_normals = []
+			for face in geo.face_list:
+				total = np.zeros(3)
+				nodes = face.wireframe
+				for k in range(2, len(nodes)):
+					p0, p1, p2 = (vpos_array[nodes[m].vertex_index].astype(np.float64) for m in (0, k-1, k))
+					total += np.cross(p1 - p0, p2 - p0)
+				length = np.linalg.norm(total)
+				face_normals.append(total/length if length > 1e-12 else None)
+			if(self.normals_source == 'smooth'):
+				sums = {}
+				for face, fn in zip(geo.face_list, face_normals):
+					if(fn is None):
+						continue
+					for node in face.wireframe:
+						key = tuple(vpos_array[node.vertex_index])
+						sums[key] = sums.get(key, np.zeros(3)) + fn
+		
 		# Go through the polygons of this geo and add their face-vertex data
-		for face in geo.face_list:
-			self.begin_face(face.texture_name)
+		for face_index, face in enumerate(geo.face_list):
+			texture_name = face.texture_name
+			if(self.strip_map_ext and texture_name.lower().endswith(".map")):
+				texture_name = texture_name[:-4]
+			self.begin_face(texture_name)
 			for facenode in face.wireframe:
+				normal = vnormal_array[facenode.vertex_index]
+				if(face_normals is not None and face_normals[face_index] is not None):
+					if(self.normals_source == 'flat'):
+						normal = face_normals[face_index].astype(np.float32)
+					else:
+						total = sums[tuple(vpos_array[facenode.vertex_index])]
+						length = np.linalg.norm(total)
+						normal = (total/length if length > 1e-12 else face_normals[face_index]).astype(np.float32)
 				self.add_vertex(
 					position=vpos_array[facenode.vertex_index],
-					normal=vnormal_array[facenode.vertex_index],
+					normal=normal,
 					uv=(facenode.uv.u, facenode.uv.v),
 					color=(face.color.r, face.color.g, face.color.b),
 				)
@@ -1482,11 +1563,16 @@ def bzmap_to_pilimage(bzmap, asset_resolver):
 		# TODO: Name this exception
 		raise Exception(f"Unknown BZMapFormat {bzmap.pixel_format}")
 
-def create_material_string(mat_name, super_mat_name, tex_name):
+def _texture_source_exists(asset_resolver, tex_name):
+	return asset_resolver.get_map_path(tex_name.lower()) is not None
+
+def create_material_string(mat_name, super_mat_name, tex_name, tex_file=None):
+	if(tex_file is None):
+		tex_file = f"{tex_name}_D.dds"
 	return (
 		f"material {mat_name} : {super_mat_name}\n"
 		"{\n"
-		f"\tset_texture_alias DiffuseMap {tex_name}_D.dds\n"
+		f"\tset_texture_alias DiffuseMap {tex_file}\n"
 		"\tset_texture_alias NormalMap flat_N.dds\n"
 		"\tset_texture_alias SpecularMap black.dds\n"
 		"\tset_texture_alias EmissiveMap black.dds\n"
@@ -1773,11 +1859,27 @@ def port_bwd2(target_filepath, asset_resolver, settings):
 	
 	# Load all relevant BWD2 objects and geos into the imodel
 	print("Loading objects")
-	for obj in bwd2.primary_objects():
-		imodel.load_from_object(bwd2, obj, asset_resolver)
-	if(is_vdf):
-		for obj in bwd2.cockpit_objects():
+	if(settings.bands is None):
+		for obj in bwd2.primary_objects():
 			imodel.load_from_object(bwd2, obj, asset_resolver)
+		if(is_vdf):
+			for obj in bwd2.cockpit_objects():
+				imodel.load_from_object(bwd2, obj, asset_resolver)
+	else:
+		# Modding Toolbox patch (--bands): band = lod*4 + rep. Band 4 (VDF) is the cockpit; one other band is the
+		#   model (default 0). Animations only come from the real primary band.
+		model_bands = [b for b in settings.bands if b != 4]
+		if(len(model_bands) > 1):
+			raise ValueError(f"--bands can name one model band besides the cockpit band 4; got {list(settings.bands)}")
+		model_band = model_bands[0] if model_bands else None
+		for band, role in ((model_band, 'primary'), (4 if (is_vdf and 4 in settings.bands) else None, 'cockpit')):
+			if(band is None):
+				continue
+			if(band//4 >= bwd2.GEO.LOD.COUNT):
+				print(f"Band {band} does not exist in this {'VDF' if is_vdf else 'SDF'}; skipped")
+				continue
+			for obj in bwd2.objects(band//4, band%4):
+				imodel.load_from_object(bwd2, obj, asset_resolver, role)
 	
 	imodel.register_anims(bwd2)
 	
@@ -1794,10 +1896,18 @@ def port_bwd2(target_filepath, asset_resolver, settings):
 	# Note: This works by checking if any objects are transformed differently across time or across animations.
 	#    It does not currently compare against the object's given transform - only animated positions/rotations.
 	if(settings.separate_cockpit_auto()):
-		# TODO: Detect turret cockpit when turret flag is set: settings.turret_enabled() | settings.turret_auto()
-		
 		imodel.use_cockpit = False
+		# Modding Toolbox patch: a VDF with a turret rotator, cockpit geometry and an eyepoint needs separate
+		#   cockpit files even though nothing in it animates (the cockpit must not turn with the turret).
+		if(settings.fixes_enabled() and is_vdf and not settings.turret_disabled()
+			and any(iobject.class_id == ClassID.TURRET_GEOMETRY for iobject in imodel.iobject_list)
+			and any(iobject.geometry_cockpit is not None for iobject in imodel.iobject_list)
+			and any(iobject.is_eyepoint for iobject in imodel.iobject_list)):
+			print("Turret cockpit detected; forcing separate cockpit Redux output")
+			imodel.use_cockpit = True
 		for iobject in imodel.iobject_list:
+			if(imodel.use_cockpit):
+				break
 			if(iobject.geometry_cockpit is None
 				and not iobject.is_eyepoint):
 				continue # NO COCKPIT AND NOT EYEPOINT
@@ -1878,7 +1988,7 @@ def port_bwd2(target_filepath, asset_resolver, settings):
 	
 	check_scope_tex = imodel.use_scope and (settings.scope.type_auto() or settings.scope.type_geometry())
 	use_geometry_scope_type = settings.scope.type_geometry()
-	scope_tex = settings.scope.texture.lower()
+	scope_tex = (settings.scope.texture or "__scope").lower()   # Modding Toolbox patch: texture may be None
 	
 	# Establish geometry groups (corresponds to submeshes)
 	for gtype, iobject, igeom in imodel.iobject_igeoms():
@@ -1886,7 +1996,12 @@ def port_bwd2(target_filepath, asset_resolver, settings):
 			super_name = "BZBaseCockpit"
 		else:
 			super_name = "BZBase"
-		if(igeom.tex_name is None or settings.only_flat_colors_enabled()):
+		# Modding Toolbox patch: a face whose .map can't be found falls back to its flat colour instead of
+		#   pointing the material at a texture that was never written.
+		texture_missing = (settings.fixes_enabled() and igeom.tex_name is not None
+			and not (check_scope_tex and igeom.tex_name.lower() == scope_tex)
+			and not _texture_source_exists(asset_resolver, igeom.tex_name))
+		if(igeom.tex_name is None or settings.only_flat_colors_enabled() or texture_missing):
 			print(f"Use flat colors: {igeom.name}: {igeom.tex_name}, {settings.only_flat_colors_enabled()}")
 			imodel.use_flat_colors = True
 			imodel.flat_igeom_list.append(igeom)
@@ -2171,7 +2286,8 @@ def write_material(imodel, asset_resolver, suppress_write):
 					stream.write("import * from \"BZBase.material\"\n\n")
 					for mat_info in imodel.get_materials():
 						print(f"Material: {mat_info.name}, {mat_info.super_name}, {mat_info.tex_name}")
-						stream.write(create_material_string(mat_info.name, mat_info.super_name, mat_info.tex_name))
+						stream.write(create_material_string(mat_info.name, mat_info.super_name, mat_info.tex_name,
+							texture_out_name(imodel, mat_info.tex_name)))
 					print(f"Written to {material_filepath}")
 		except OSError:
 			print(f"Failed to write material file {material_filepath} for material {material_filename}")
@@ -2180,11 +2296,14 @@ def write_material(imodel, asset_resolver, suppress_write):
 		print(f"Skipping material file: {imodel.material_filename}")
 
 def write_textures(imodel, asset_resolver, suppress_write):
+	if(not texture_write_enabled(imodel.settings)):
+		print("Texture writing disabled (--texformat none)")
+		return
 	for tex_name in imodel.get_textures():
 		print(f"tex_name: {tex_name}")
 		if(tex_name == imodel.flat_name):
 			if(imodel.flat_img is not None):
-				output_filename = tex_name+"_D.dds"
+				output_filename = texture_out_name(imodel, tex_name)
 				output_filepath = asset_resolver.get_output_texture_path(output_filename)
 				if(output_filepath is not None):
 					print(f"Flat texture: {tex_name}")
@@ -2196,7 +2315,7 @@ def write_textures(imodel, asset_resolver, suppress_write):
 			continue
 		map_filepath = asset_resolver.get_map_path(tex_name)
 		if(map_filepath is not None):
-			output_filename = tex_name+"_D.dds"
+			output_filename = texture_out_name(imodel, tex_name)
 			output_filepath = asset_resolver.get_output_texture_path(output_filename)
 			if(output_filepath is not None):
 				print(f"Texture: {tex_name}")
@@ -2258,7 +2377,9 @@ def port_geo(target_filepath, asset_resolver, settings):
 	# Establish geometry groups (corresponds to submeshes)
 	if(igeom is not None):
 		super_name = "BZBase"
-		if(igeom.tex_name is None or settings.only_flat_colors_enabled()):
+		texture_missing = (settings.fixes_enabled() and igeom.tex_name is not None
+			and not _texture_source_exists(asset_resolver, igeom.tex_name))  # Modding Toolbox patch
+		if(igeom.tex_name is None or settings.only_flat_colors_enabled() or texture_missing):
 			print(f"Use flat colors: {igeom.name}: {igeom.tex_name}, {settings.only_flat_colors_enabled()}")
 			imodel.use_flat_colors = True
 			imodel.flat_igeom_list.append(igeom)
@@ -2345,9 +2466,12 @@ def port_geo(target_filepath, asset_resolver, settings):
 
 def port_map(filepath, asset_resolver, settings):
 	tex_name = filepath.stem
+	if(not texture_write_enabled(settings)):
+		print("Texture writing disabled (--texformat none)")
+		return
 	map_filepath = asset_resolver.get_map_path(tex_name)
 	if(map_filepath is not None):
-		output_filename = tex_name+"_D.dds"
+		output_filename = tex_name+"_D."+settings.texture_format
 		output_filepath = asset_resolver.get_output_texture_path(output_filename)
 		if(output_filepath is not None):
 			print(f"Texture: {tex_name}")

@@ -219,8 +219,8 @@ They can recalculate mesh normals to repair bad lighting and export static geome
 ### Porting Battlezone 1.5 models
 
 Legacy `.vdf`/`.sdf`/`.odf`/`.geo`/`.map` files are ported to Redux with
-BZRModelPorter by DivisionByZero, included unchanged
-(`battlezone/meshes/port_models.py`). Drop files on
+BZRModelPorter by DivisionByZero, with the toolbox's bug fixes
+(`battlezone/meshes/port_models.py`; `--exact` gives the original). Drop files on
 `scripts/meshes/bzrmodelporter_drop.cmd`, run `bztoolbox meshes port-legacy`, or
 use the **1.5 Asset Porting** page; missing stock parts and textures are
 extracted from your 1.5 install's ZFS archives and handed to the porter. See

@@ -246,6 +246,13 @@ class SettingsController:
 		boundingbox_scale_factors=None,
 		nowrite=False,      # Boolean
 		verbose=False,      # Boolean
+		# --- Modding Toolbox additions (see bzrmodelporter_PATCHES.md) ---
+		exact=False,        # Boolean: reproduce the unpatched original porter byte for byte
+		normal_mode="NONE", # NONE, CORRECT or FLIP
+		bands=None,         # None, or the VDF/SDF bands (lod*4 + rep) to port
+		material_names="porter",  # porter, model or texture
+		texture_format="dds",     # dds, png or none
+		normals="stored",   # stored, smooth or flat
 	):
 		self.name = name
 		self.suffix = suffix
@@ -260,6 +267,12 @@ class SettingsController:
 		self.boundingbox_scale_factors = boundingbox_scale_factors
 		self.nowrite = nowrite
 		self.verbose = verbose
+		self.exact = exact
+		self.normal_mode = "NONE" if exact else normal_mode
+		self.bands = None if exact else bands
+		self.material_names = "porter" if exact else material_names
+		self.texture_format = "dds" if exact else texture_format
+		self.normals = "stored" if exact else normals
 	
 	def get_model_name(self):
 		return self.name
@@ -310,6 +323,19 @@ class SettingsController:
 	def verbose_log(self):
 		return self.verbose
 	
+	# Fixes that change output on models the original handled without error are off in exact mode.
+	def fixes_enabled(self):
+		return not self.exact
+	
+def parse_bands(text):
+	'''"0,4" -> (0, 4); None -> None (default bands).'''
+	if(text is None):
+		return None
+	bands = tuple(int(b) for b in str(text).replace(" ", "").split(",") if b != "")
+	if(not bands or any(b < 0 or b > 27 for b in bands)):
+		raise ValueError(f"--bands must list bands 0-27 (lod*4 + rep); got '{text}'")
+	return bands
+
 def parse_args():
 	ternary_choices = ['Auto', 'True', 'False']
 	def ternary(s):
@@ -419,6 +445,34 @@ The first line of the config file should be a filepath to an .act color palette 
 		action='store_true',
 		help="Don't port files when the mesh is already in the target directory",
 	)
+	ap.add_argument("--exact",
+		action='store_true',
+		help="Reproduce the original BZRModelPorter byte for byte: disables every behaviour change (normal correction, turret cockpit detection, POV lookup, missing-texture fallback) and the extra options below. Crash fixes stay.",
+	)
+	ap.add_argument("--normalmode",
+		action='store', default='CORRECT', type=str.upper,
+		choices=['CORRECT', 'NONE', 'FLIP'],
+		help="CORRECT flips a part's normals when most of them disagree with its face winding (default); NONE leaves them as stored; FLIP always inverts them.",
+	)
+	ap.add_argument("--normals",
+		action='store', default='stored', type=str.lower,
+		choices=['stored', 'smooth', 'flat'],
+		help="stored: the GEO's own vertex normals (default); smooth: average of the face normals meeting at each position within a part; flat: each face's own normal.",
+	)
+	ap.add_argument("--bands",
+		action='store', default=None,
+		help="Comma-separated VDF/SDF bands to port, band = lod*4 + rep. Default VDF 0,4 (model + cockpit), SDF 0. Band 0 is the model and band 4 the cockpit; any other band replaces band 0 as the model (e.g. 8 = the low-poly model).",
+	)
+	ap.add_argument("--materialnames",
+		action='store', default='porter', type=str.lower,
+		choices=['porter', 'model', 'texture'],
+		help="porter: <model>_BZBase_<texture> materials and <texture>_D textures (default); model: <model>_<texture> for both (cannot clash with stock); texture: the legacy texture name, as stock conversions do. Cockpit materials get a _cockpit suffix in model/texture modes.",
+	)
+	ap.add_argument("--texformat",
+		action='store', default='dds', type=str.lower,
+		choices=['dds', 'png', 'none'],
+		help="Diffuse texture format (none writes no textures).",
+	)
 	ap.add_argument("--nowrite",
 		action='store_true',
 		help="Suppress file writing (for testing)",
@@ -510,6 +564,12 @@ if(__name__=='__main__'):
 			boundingbox_scale_factors=BoundingBoxScaleFactors(*args.boundsmult) if args.boundsmult is not None else None,
 			nowrite=args.nowrite,
 			#verbose=args.verbose,
+			exact=args.exact,
+			normal_mode=args.normalmode,
+			bands=parse_bands(args.bands),
+			material_names=args.materialnames,
+			texture_format=args.texformat,
+			normals=args.normals,
 		)
 		if(args.scopescreen is not None):
 			settings.scope.screen = ScopeScreen(
