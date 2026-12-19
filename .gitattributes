@@ -1,0 +1,5 @@
+# BZRModelPorter is vendored byte-for-byte (CRLF/tabs); never normalise it.
+battlezone/meshes/bzrmodelporter/** -text
+battlezone/meshes/port_models.py -text
+battlezone/meshes/bzrmodelporter_notes.txt -text
+battlezone/meshes/bzrmodelporter_config.cfg -text

@@ -1,0 +1,28 @@
+{
+  "source": "BZRModelPorter by DivisionByZero (verbatim copy; sha256 of each vendored file)",
+  "files": {
+    "battlezone/meshes/port_models.py": "4a6bfb0be207337d8b8abc840ae86078800e1bcf9868be9043ef687ef4cc7fe8",
+    "battlezone/meshes/bzrmodelporter_notes.txt": "555cb1b7a7c7329b146ea0ac22589f30473c9bc8aac418051b8c789b6df9aa36",
+    "battlezone/meshes/bzrmodelporter_config.cfg": "a9f668979028a83b543ab04df130aadd2c385ce80231ba79a87aa069e0471391",
+    "battlezone/meshes/bzrmodelporter/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "battlezone/meshes/bzrmodelporter/baseserializer.py": "a3e8655e7d0afd40cb349d749e0e284ebfdc9348c0a85fc84764c73d361529d1",
+    "battlezone/meshes/bzrmodelporter/bz/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "battlezone/meshes/bzrmodelporter/bz/bz_baseserializer.py": "4f4d35c0771674d1cb5039b86421240524364769b882b2a279bdb4d50870bd2e",
+    "battlezone/meshes/bzrmodelporter/bz/bzact_serializer.py": "d8377324ccd33adcc7e0f1c1c2b5dfbd3d796cd811dc7308b773bce6377d1b63",
+    "battlezone/meshes/bzrmodelporter/bz/bzbwd2.py": "3bde024676ed67a1a43d14b29d2217348737f66a199d516d607cf0b91e0e4d72",
+    "battlezone/meshes/bzrmodelporter/bz/bzbwd2_serializer.py": "fbbacbd6e637251ac1201160af378027626013c95ef64dceefa1158cbad1fdc5",
+    "battlezone/meshes/bzrmodelporter/bz/bzgeo.py": "b0ffe56cb7e173d22dbfe594748f4fd0f11aaaf85e6cdbb19e897bcb0e29fc37",
+    "battlezone/meshes/bzrmodelporter/bz/bzgeo_serializer.py": "40d6fe6416f100d368576beab5373dc0eecc1ab43b68adea68b5d26755459e42",
+    "battlezone/meshes/bzrmodelporter/bz/bzmap.py": "f86c5f60de23948fced8b361895bbed113ad58282fe86b83a1db944c0ee57d0c",
+    "battlezone/meshes/bzrmodelporter/bz/bzmap_serializer.py": "916451a41a215e3b4d61a8600a71a76de1912349b72059db25e32be15b94bf6c",
+    "battlezone/meshes/bzrmodelporter/bzportmodels.py": "8d9bd9b39b6ec8d998276042e3c0e05d94e35e37a2d6f4b59fe96092aed99bb3",
+    "battlezone/meshes/bzrmodelporter/ogre/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "battlezone/meshes/bzrmodelporter/ogre/ogre_baseserializer.py": "eaae6fe0c7344baecc190c7d1f7dc9cb11393688ba92d9a9bdbbece69ef3786c",
+    "battlezone/meshes/bzrmodelporter/ogre/ogremesh.py": "7971a17a1f69d504eb5a18046c0e599dc03e4b6ec4207eb94e10c6c28d823a55",
+    "battlezone/meshes/bzrmodelporter/ogre/ogremesh_serializer.py": "da6cac42148f1d68b9ac98cac49e85c7a2c4ca4ab1ca06c4524d865cfa2f3d54",
+    "battlezone/meshes/bzrmodelporter/ogre/ogreskeleton.py": "c5c8d4d51eaa88ef006c72421f075335379a62752c47f96e2a2cc73ed895d8cc",
+    "battlezone/meshes/bzrmodelporter/ogre/ogreskeleton_serializer.py": "7354a8ad0a0ad67b22243bf8b666bbe5a69a29a02d775fd5bbe38d7d0308e972",
+    "battlezone/meshes/bzrmodelporter/spacial.py": "38441e6bc0661edf65d6cd51244645ed6aa0891f625803ad89f90bfb8cb99913",
+    "battlezone/meshes/bzrmodelporter/utils.py": "c7f70817735c41aba7aad390021fda26d29a4f26c7176c96ab35386bb5902f01"
+  }
+}

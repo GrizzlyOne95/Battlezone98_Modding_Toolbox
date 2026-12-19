@@ -73,10 +73,7 @@ class LegacyModelPortPage(ScrollableFrame):
         self.textures = tk.StringVar()
         self.game15 = tk.StringVar(value=self._detect_legacy_install())
         self.palette = tk.StringVar()
-        self.texture_names = tk.BooleanVar(value=False)
-        self.format = tk.StringVar(value="png")
-        self.normals = tk.StringVar(value="smooth")
-        self.headlights = tk.BooleanVar(value=True)
+        self.headlights = tk.BooleanVar(value=False)
         self.flat_colours = tk.BooleanVar(value=False)
         self.person = tk.StringVar(value="auto")
         self.cockpit = tk.StringVar(value="auto")
@@ -149,9 +146,7 @@ class LegacyModelPortPage(ScrollableFrame):
 
         grid = ttk.Frame(form, style="Toolbox.Surface.TFrame")
         grid.pack(fill="x", pady=(6, 2))
-        combos = (("Texture format", self.format, ("png", "dds", "none")),
-                  ("Normals", self.normals, ("smooth", "flat", "stored")),
-                  ("Person (pilot)", self.person, TRISTATE),
+        combos = (("Person (pilot)", self.person, TRISTATE),
                   ("Cockpit mesh", self.cockpit, TRISTATE),
                   ("Turret", self.turret, TRISTATE),
                   ("Sniper scope", self.scope, TRISTATE),
@@ -163,17 +158,13 @@ class LegacyModelPortPage(ScrollableFrame):
             ttk.Combobox(grid, textvariable=variable, values=values, state="readonly", width=9,
                          style="Toolbox.TCombobox").grid(row=row, column=column + 1, sticky="w",
                                                          pady=(0 if row == 0 else 4, 0))
-        ttk.Label(form, text="auto: a person is a pilot ODF class (or a ?s???? name); the cockpit gets its own "
-                             "_fp/_c/_cockpit mesh when it animates or the model is a turret/howitzer; persons get "
-                             "a scope, textured on __scope faces if there are any, else a fixed screen square.",
+        ttk.Label(form, text="Ports use BZRModelPorter (DivisionByZero) unchanged. auto: decided by the ODF class "
+                             "and the model, exactly as BZRModelPorter does.",
                   style="Toolbox.SurfaceMuted.TLabel", wraplength=900, justify="left").pack(anchor="w", pady=(4, 0))
-        ttk.Checkbutton(form, text="Headlight bones (HLGT) at headlight parts", variable=self.headlights,
+        ttk.Checkbutton(form, text="Create headlights automatically", variable=self.headlights,
                         style="Toolbox.Surface.TCheckbutton").pack(anchor="w")
         ttk.Checkbutton(form, text="Flat colours: every face from its GEO face colour instead of its .map",
                         variable=self.flat_colours, style="Toolbox.Surface.TCheckbutton").pack(anchor="w")
-        ttk.Checkbutton(form, text="Name materials after the legacy texture (stock style; clashes with a stock "
-                                   "material of the same name)",
-                        variable=self.texture_names, style="Toolbox.Surface.TCheckbutton").pack(anchor="w")
 
         ttk.Label(body, text="RESULT", style="Toolbox.Heading.TLabel").pack(anchor="w")
         self.log = LogView(body, height=14)
@@ -222,14 +213,12 @@ class LegacyModelPortPage(ScrollableFrame):
         self.port_batch(files=files)
 
     def options(self):
-        from battlezone.meshes.legacy_port import PortOptions
+        from battlezone.meshes.legacy_port import PortSettings
 
-        return PortOptions(material_names="texture" if self.texture_names.get() else "model",
-                           normals=self.normals.get(), texture_format=self.format.get(),
-                           headlights=self.headlights.get(), flat_colours=self.flat_colours.get(),
-                           person=_tristate(self.person.get()), cockpit_files=_tristate(self.cockpit.get()),
-                           turret=_tristate(self.turret.get()), scope=_tristate(self.scope.get()),
-                           scope_type=self.scope_type.get())
+        return PortSettings(headlights=self.headlights.get(), flat_colors=self.flat_colours.get(),
+                            person=_tristate(self.person.get()), cockpit=_tristate(self.cockpit.get()),
+                            turret=_tristate(self.turret.get()), scope=_tristate(self.scope.get()),
+                            scope_type=self.scope_type.get())
 
     def port(self) -> None:
         if self.job is not None and self.job.status in ("queued", "running"):
@@ -251,11 +240,10 @@ class LegacyModelPortPage(ScrollableFrame):
         self.log.clear()
 
         def work(_job):
-            from battlezone.meshes.legacy_port import legacy_archives, port_file, resolve_palette
+            from battlezone.meshes.legacy_port import legacy_archives, port_file
 
-            return port_file(model, output, search=[textures] if textures else [],
-                             archives=legacy_archives(game15) if game15 else [],
-                             palette=resolve_palette(palette or None), options=options)
+            return port_file(model, output, options, search=[textures] if textures else [],
+                             archives=legacy_archives(game15) if game15 else [], palette=palette or None)
 
         self.job = self.shell.jobs.submit(f"Port {Path(model).name}", work, on_done=self._done,
                                           on_error=self._failed,
@@ -264,15 +252,12 @@ class LegacyModelPortPage(ScrollableFrame):
     def _done(self, result) -> None:
         self.port_button.state(["!disabled"])
         self.batch_button.state(["!disabled"])
-        if result.kind == "map":
-            self.log.write(f"Texture {result.texture_files[result.name]}", "")
-            ok = bool(result.written)
-        else:
-            for line in result.summary().splitlines():
-                self.log.write(line, "warning" if line.strip().startswith("warning") else "")
-            ok = any(m.submeshes for _, m in result.meshes())
-        self.log.write(f"Done: {len(result.written)} files", "success" if ok else "warning")
-        self.shell.status(f"Ported {result.name}")
+        for line in result.log.splitlines():
+            self.log.write(line, "warning" if line.startswith("!!") or "Could not find" in line else "")
+        if result.staged:
+            self.log.write(f"From the 1.5 archives: {', '.join(result.staged)}", "muted")
+        self.log.write(f"Done: {len(result.written)} files", "success" if result.ok else "warning")
+        self.shell.status(f"Ported {result.source.stem}")
 
     def _cancelled(self, job) -> None:
         if job.status == "cancelled":
@@ -329,18 +314,17 @@ class LegacyModelPortPage(ScrollableFrame):
         self.log.write(f"Porting {len(sources)} assets to {destination}")
 
         def work(job):
-            from battlezone.meshes.legacy_port import legacy_archives, port_file, resolve_palette
+            from battlezone.meshes.legacy_port import legacy_archives, port_file
 
             archives = legacy_archives(game15) if game15 else []
-            resolved_palette = resolve_palette(palette or None)
             results = []
             for index, (source, target) in enumerate(zip(sources, targets)):
                 job.check_cancelled()
                 job.report(index / len(sources), f"Porting {source.name} ({index + 1}/{len(sources)})")
                 try:
-                    result = port_file(source, target, search=[textures] if textures else [],
-                                       archives=archives, palette=resolved_palette, options=options)
-                    results.append((source, result, ""))
+                    result = port_file(source, target, options, search=[textures] if textures else [],
+                                       archives=archives, palette=palette or None)
+                    results.append((source, result, "" if result.ok else "nothing ported: " + result.log.strip()[-300:]))
                 except Exception as exc:  # keep remaining assets moving; report each failure below
                     results.append((source, None, f"{exc.__class__.__name__}: {exc}"))
             return results
@@ -359,8 +343,9 @@ class LegacyModelPortPage(ScrollableFrame):
             else:
                 success += 1
                 self.log.write(f"{source.name}: {len(result.written)} files", "success")
-                for warning in result.warnings:
-                    self.log.write(f"  {warning}", "warning")
+                for line in result.log.splitlines():
+                    if "Could not find" in line:
+                        self.log.write(f"  {line}", "warning")
         self.log.write(f"Finished: {success}/{len(results)} assets ported",
                        "success" if success == len(results) else "warning")
         self.shell.status(f"Ported {success}/{len(results)} legacy assets")

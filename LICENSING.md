@@ -17,6 +17,13 @@ releases that logic, as it appears here, under the MIT license. ZFS Specialist
 was GPL-2.0 only because it linked the LZO library, which the toolbox does not
 use.
 
+## BZRModelPorter
+
+`battlezone/meshes/port_models.py` and `battlezone/meshes/bzrmodelporter/` are
+BZRModelPorter by DivisionByZero, included verbatim with the author's
+permission; not MIT-licensed by this repository (no license is claimed for it).
+The rest of the repository stays MIT.
+
 ## Third-party components
 
 Bundled fonts and game sounds, and the Python libraries the builds include,

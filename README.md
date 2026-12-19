@@ -216,6 +216,16 @@ The mesh tools work directly with Ogre binary `.mesh` files used by Battlezone R
 
 They can recalculate mesh normals to repair bad lighting and export static geometry to OBJ. The toolbox includes its own Ogre mesh reader, so normal repair and OBJ export do not require Ogre command-line utilities or Blender. The live 3D preview uses Ogre (`ogre-python`), which Windows and Linux release builds include.
 
+### Porting Battlezone 1.5 models
+
+Legacy `.vdf`/`.sdf`/`.odf`/`.geo`/`.map` files are ported to Redux with
+BZRModelPorter by DivisionByZero, included unchanged
+(`battlezone/meshes/port_models.py`). Drop files on
+`scripts/meshes/bzrmodelporter_drop.cmd`, run `bztoolbox meshes port-legacy`, or
+use the **1.5 Asset Porting** page; missing stock parts and textures are
+extracted from your 1.5 install's ZFS archives and handed to the porter. See
+[docs/meshes/LEGACY_PORT.md](docs/meshes/LEGACY_PORT.md).
+
 ## Audio
 
 The Audio page provides Battlezone-oriented export profiles rather than acting as a generic audio editor.
