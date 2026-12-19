@@ -1,0 +1,16 @@
+you need the Numpy and Pillow python packages (pip install numpy and pip install pillow in a command prompt). Numpy makes managing large lists of data WAY faster, and Pillow is the python image library used to create the dds texture files.
+
+To use it you can either drag and drop a vdf/sdf/odf (odf is preferable actually) into the port_models.py script or use a command prompt to control where the new files are created, as well as other parameters if needed (port_models.py -h to display full help info)
+Giving it an odf is preferable because pilots and turrets need to be handled specially, and it's impossible to detect that through the vdf alone, but the odf gives enough information to tell.
+
+use -suffix "" for no ported mat name
+
+[-h] [--name NAME] [--suffix SUFFIX] [--headlights] [--person {Auto,True,False}]
+                      [--turret {Auto,True,False}] [--cockpit {Auto,True,False}] [--skeletalanims {Auto,True,False}]
+                      [--scope {Auto,True,False}] [--scopetype {AUTO,FIXED,ATTACHED,GEOMETRY}]
+                      [--scopenation SCOPENATION] [--scopescreen X Y Z SCALE BEHIND_DIST] [--scopegun SCOPEGUN]
+                      [--scopetransform RX RY RZ UX UY UZ FX FY FZ PX PY PZ] [--scopetexture SCOPETEXTURE]
+                      [--nopovrots] [--flatcolors] [--boundsmult X Y Z] [--act ACT] [--config CONFIG] [--onlyonce]
+                      [--nowrite] [--dest DEST]
+                      file [file ...]
+port_models.py: error: the following arguments are required: file

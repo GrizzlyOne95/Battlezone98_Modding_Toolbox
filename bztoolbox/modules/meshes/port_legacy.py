@@ -1,8 +1,8 @@
-"""``bztoolbox meshes port-legacy``: the Battlezone 1.5 model porter
-(:mod:`battlezone.meshes.legacy_port`) with ``--game15 auto`` resolved from the
+"""``bztoolbox meshes port-legacy``: BZRModelPorter (vendored, unchanged) via
+:mod:`battlezone.meshes.legacy_port`, with ``--game15 auto`` resolved from the
 toolbox's install detection (Settings, Steam/GOG, the usual 1.5 folders).
 
-``scripts/meshes/port_legacy_drop.cmd`` calls this with ``--game15 auto`` so
+``scripts/meshes/bzrmodelporter_drop.cmd`` calls this with ``--game15 auto`` so
 .vdf/.sdf/.odf/.geo/.map files dropped on it convert beside themselves.
 """
 

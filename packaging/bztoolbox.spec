@@ -36,6 +36,10 @@ for package in ("bztoolbox", "battlezone"):
         if not path.is_file() or path.suffix in (".py", ".pyc") or "__pycache__" in path.parts:
             continue
         datas.append((str(path), str(path.relative_to(ROOT).parent)))
+# BZRModelPorter runs as a script (battlezone/meshes/port_models.py), so its .py files ship as data too.
+for path in [ROOT / "battlezone" / "meshes" / "port_models.py",
+             *(ROOT / "battlezone" / "meshes" / "bzrmodelporter").rglob("*.py")]:
+    datas.append((str(path), str(path.relative_to(ROOT).parent)))
 
 # --- third-party data ------------------------------------------------------------
 datas += collect_data_files("customtkinter")

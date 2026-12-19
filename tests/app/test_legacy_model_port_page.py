@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.app.test_gui import _make_root, pump
-from tests.meshes.test_legacy_port import top_quad
+from tests.meshes.test_bzrmodelporter import top_quad
 
 
 class LegacyModelPortPageTests(unittest.TestCase):
@@ -45,7 +45,6 @@ class LegacyModelPortPageTests(unittest.TestCase):
                     self.assertEqual(dialog.call_args.kwargs["filetypes"][0][1], f"*{suffix}")
 
                 self.assertEqual(dropped_paths(page, "{C:/a b/x.vdf} C:/c.odf"), ["C:/a b/x.vdf", "C:/c.odf"])
-                page.format.set("none")
                 page.game15.set("")
                 page._on_drop(SimpleNamespace(data="{%s} {%s}" % (src / "notes.txt", src / "part.geo")))
                 self.assertEqual(Path(page.model.get()), src / "part.geo")
