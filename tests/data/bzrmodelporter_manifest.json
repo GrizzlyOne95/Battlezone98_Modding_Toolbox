@@ -28,7 +28,7 @@
   "patched": {
     "battlezone/meshes/port_models.py": "6ea1ed45b5ef982a46ac379416d1541bcfff9e0a2cb3745361da206b76664a65",
     "battlezone/meshes/bzrmodelporter/bz/bzbwd2.py": "57778fca36f7bfdbd0d85891dcdf7fefb605562073d16e8b4003ed0a16f85235",
-    "battlezone/meshes/bzrmodelporter/bz/bzbwd2_serializer.py": "28deb1431622f6642eac83cedacbe80420ff49888407577988929c3300b6ea36",
+    "battlezone/meshes/bzrmodelporter/bz/bzbwd2_serializer.py": "75b9878ffc530c84250b9d0110c536df03e01fee67926842c5f00f06a477bbdc",
     "battlezone/meshes/bzrmodelporter/bzportmodels.py": "747ea7f01d8f7dbff28dbddc322022852017be51777b621125bb9288f2bc5ebc"
   }
 }
