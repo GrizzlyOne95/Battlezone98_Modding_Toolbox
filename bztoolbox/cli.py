@@ -392,6 +392,35 @@ def _cmd_pak(args) -> int:
     return 0
 
 
+def _cmd_model_fix(args) -> int:
+    from battlezone.meshes.redux_fix import fix_file
+
+    status = 0
+    for path in args.files:
+        try:
+            log = fix_file(path, args.out)
+        except (OSError, ValueError) as exc:
+            print(f"{path}: {exc}")
+            status = 1
+            continue
+        print(f"{path}: {'loads as is' if not log else f'{len(log)} change(s)'}")
+        for line in log:
+            print(f"  {line}")
+    return status
+
+
+def _cmd_vise(args) -> int:
+    from battlezone.archives.vise import extract_vise
+
+    try:
+        count = extract_vise(args.installer, args.out)
+    except (OSError, ValueError) as exc:
+        print(f"{args.installer}: {exc}")
+        return 1
+    print(f"{count} file(s) written to {args.out}")
+    return 0 if count else 1
+
+
 def _cmd_pic(args) -> int:
     from pathlib import Path
 
@@ -618,6 +647,16 @@ def build_parser() -> argparse.ArgumentParser:
     pak_sub.choices["pack"].add_argument("inputs", nargs="+",
                                          help="files and/or folders (subfolders become groups)")
     pak_sub.choices["pack"].add_argument("--store", action="store_true", help="do not compress")
+
+    fix = sub.add_parser("model-fix", help="check or fix 1.5 VDF/SDF files that Redux refuses to load")
+    fix.add_argument("files", nargs="+", help=".vdf / .sdf files")
+    fix.add_argument("--out", help="write fixed copies to this folder (default: only report)")
+    fix.set_defaults(func=_cmd_model_fix)
+
+    vise = sub.add_parser("vise", help="recover the files inside an Installer VISE setup program")
+    vise.add_argument("installer")
+    vise.add_argument("--out", required=True, help="folder for the recovered files")
+    vise.set_defaults(func=_cmd_vise)
 
     pic = sub.add_parser("pic", help="convert Battlezone II Softimage .pic textures to or from PNG/TGA/BMP")
     pic.add_argument("inputs", nargs="+", help="files and/or folders (folders: every .pic, or every image for --to pic)")

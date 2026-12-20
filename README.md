@@ -352,6 +352,10 @@ bztoolbox pak pack new.pak folder
 bztoolbox pic old_textures -o png
 bztoolbox pic png --to pic
 
+bztoolbox model-fix old.vdf old.sdf            # what Redux would reject
+bztoolbox model-fix old.vdf --out fixed         # write fixed copies
+bztoolbox vise setup.exe --out recovered        # files inside an Installer VISE setup
+
 bztoolbox terrain ...
 bztoolbox textures ...
 bztoolbox meshes ...
