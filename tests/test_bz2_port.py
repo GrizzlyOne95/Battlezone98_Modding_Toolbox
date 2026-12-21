@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from battlezone.meshes import bz2_port
-from battlezone.meshes.bz2msh import MshGroup, MshNode
+from battlezone.meshes.bz2msh import MshGroup, MshKey, MshNode
 
 IDENT = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 BZ2_DATA = Path(os.environ.get("BZ2_DATA", "_no_bz2_data_"))   # unpacked BZ2 1.0 data folder
@@ -133,3 +133,83 @@ def test_ivtank_end_to_end(tmp_path):
     assert r["prefix"] == "ivt" and "ivtank_cockpit.msh" in r["sources"]
     assert {p["geo"] for p in r["parts"]} >= {"ivt11bda", "ivt21bda", "ivt21bga", "ivt11pov", "ivt11fl1"}
     assert (tmp_path / "ivtank00.map").is_file()
+    assert "nacelles" not in r
+
+
+@pytest.mark.skipif(not BZ2_DATA.is_dir(), reason="needs BZ2 1.0 data (set BZ2_DATA)")
+def test_ivscout_throttle_animation_end_to_end(tmp_path):
+    r = bz2_port.port_unit(BZ2_DATA, "ivscout", tmp_path, redux=False)
+    rigged = {p["from"].lower() for p in r["nacelles"]["parts"]}
+    assert rigged == {"lwing", "rwing", "fin_ul", "fin_ur", "fin_ll", "fin_lr"}
+    assert 0.1 < r["nacelles"]["pitchThrotNacelle"] < 0.5
+
+
+def _roll(deg, pos):
+    c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+    return ((c, s, 0.0), (-s, c, 0.0), (0.0, 0.0, 1.0), tuple(pos))
+
+
+def winged(left_deg=0.0, right_deg=0.0):
+    root = node("main_body", mesh=True)
+    node("flame_1", (0, 0, -2), root)
+    for name, x, deg in (("lwing", -1.0, left_deg), ("rwing", 1.0, right_deg)):
+        wing = node(name, parent=root, mesh=True)
+        wing.matrix = _roll(deg, (x, 0.5, 0))
+    return root
+
+
+def test_throttle_poses_become_mirrored_nacelles():
+    """Wings that roll 20 deg (mirrored) in the forward pose and back in reverse:
+    BZ1's pitch about the GEO's local x, signed by posit_x, must reproduce the
+    forward pose at full throttle and keep the rest geometry in place."""
+    model = winged()
+    poses = {"forward": winged(20, -20), "neutral": winged(), "reverse": winged(-20, 20)}
+    bz2_port.rest_at_neutral(model, poses)
+    report = {"dropped": [], "warnings": []}
+    parts = bz2_port.build_exterior(model, report)
+    rest = {p.source: bz2_port._apply(p.positions, p.world) for p in parts}
+    gain = bz2_port.rig_nacelles(parts, poses, report)
+    assert gain == pytest.approx(np.radians(20))
+    wings = [p for p in parts if p.source in ("lwing", "rwing")]
+    assert [p.class_id for p in wings] == [67, 67]
+    fwd = {n.name: n for n in poses["forward"].walk()}
+    for part in wings:
+        assert np.allclose(bz2_port._apply(part.positions, part.world), rest[part.source])
+        local = part.local()
+        angle = gain * (1.0 if local[3, 0] >= 0 else -1.0)
+        c, s = np.cos(angle), np.sin(angle)
+        pitch = np.array([[1, 0, 0], [0, c, s], [0, -s, c]])
+        moved = part.positions @ pitch @ local[:3, :3] + local[3, :3]
+        moved = bz2_port._apply(moved, part.parent.world)
+        src = fwd[part.source]
+        want = bz2_port._apply(np.asarray(model_vertices(src)), bz2_port._world(src))
+        assert np.allclose(moved, want, atol=1e-6)
+
+
+def model_vertices(n):
+    return n.positions
+
+
+def _quat_z(deg):
+    h = np.radians(deg) / 2
+    return (float(np.cos(h)), 0.0, 0.0, float(np.sin(h)))
+
+
+def test_throttle_poses_average_the_key_loops():
+    """Each throttle list is a loop; a pose is its mean rotation (closing key counted once).
+    Kind 2 keys are absolute, kind 3 keys turn the rest matrix."""
+    model = winged()
+    loop = lambda kind, mid: [MshKey(t, kind, _quat_z(d) + (0.0,) * 3)
+                              for t, d in ((0, mid - 10), (1, mid), (2, mid + 10), (3, mid - 10))]
+    model.animations = {"neutral": {"lwing": loop(2, 0)}, "forward": {"lwing": loop(2, 20)},
+                        "reverse": {"lwing": loop(2, -20), "rwing": loop(3, 30)}}
+    poses = bz2_port.throttle_poses(model)
+
+    def roll(pose, name):
+        m = next(n for n in poses[pose].walk() if n.name == name).matrix
+        return np.degrees(np.arctan2(-m[0][1], m[0][0]))   # quaternion angle about +z
+    assert roll("forward", "lwing") == pytest.approx(20.0)      # keys 10/20/30 (+ closing 10)
+    assert roll("neutral", "lwing") == pytest.approx(0.0)
+    assert roll("reverse", "rwing") == pytest.approx(30.0)      # kind 3 on an unrotated rest
+    assert roll("neutral", "rwing") == pytest.approx(0.0)       # no list: rest kept
+    assert bz2_port.throttle_poses(winged()) is None
