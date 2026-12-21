@@ -114,6 +114,10 @@ class BZ2ModelPortPage(ScrollableFrame):
             ok = r.get("redux_ok", True)
             self.log.write(f"{r['unit']}: prefix {r['prefix']}, {len(r['parts'])} GEOs"
                            + ("" if ok else " - Redux port failed, see the report JSON"), "success" if ok else "warning")
+            if r.get("nacelles"):
+                g = r["nacelles"]["pitchThrotNacelle"]
+                self.log.write(f"  {len(r['nacelles']['parts'])} throttle-posed parts are nacelles; "
+                               f"ODF: pitchThrotNacelle = {g} {g}, pitchSteerNacelle = 0 0", "info")
             for w in r["warnings"]:
                 self.log.write(f"  warning: {w}", "warning")
         self.shell.status("BZ2 port finished")

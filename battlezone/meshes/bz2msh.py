@@ -2,8 +2,9 @@
 
 Written for the toolbox from the file layout; it shares no code with the
 io_scene_bz2msh Blender add-on. Only what a BZ1/Redux port needs is kept:
-the node tree (name, local matrix, vertices, triangles, texture per group).
-Skinned and animated payloads are not decoded; such files raise ``MshError``.
+the node tree (name, local matrix, vertices, triangles, texture per group)
+and the named animation lists (``root.animations``). Skinned payloads are not
+decoded; such files raise ``MshError``.
 
 Layout (little endian)::
 
@@ -11,7 +12,11 @@ Layout (little endian)::
     block    key u32, size u32, name (u16 len + bytes incl. NUL),
              sphere (radius f32, matrix 16 f32, w/h/b f32),
              header (dummy f32, scale f32, 5 u32 flags),
-             block tables (counted arrays, skipped here),
+             block tables (counted arrays, skipped here), ending with
+             animation lists: name, 12 header bytes, n base keys,
+             then per animated node: node index u32 (walk order), f32,
+             n keys (time f32, kind u32, 7 f32; kind 2 = rotation w x y z,
+             kind 3 = the same, relative to the node's rest matrix)
              root mesh, then CHILD / SIBLING / END markers, EOF
     mesh     name, state u32, single-geom u32, render flags u32,
              matrix 16 f32 (right, up, front, posit rows; local to the parent),
@@ -25,7 +30,7 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterator, List, Optional, Tuple, Union
+from typing import Dict, Iterator, List, Optional, Tuple, Union
 
 MSH_END_OF_OPTIONALS = 0x9709513F
 MSH_MATERIAL = 0x9709513E
@@ -52,6 +57,13 @@ class MshGroup:
 
 
 @dataclass
+class MshKey:
+    time: float
+    kind: int                               # 2 = rotation, 3 = rotation relative to rest; values[:4] = w, x, y, z
+    values: Tuple[float, ...]               # 7 floats
+
+
+@dataclass
 class MshNode:
     name: str
     matrix: Matrix
@@ -61,6 +73,8 @@ class MshNode:
     groups: List[MshGroup] = field(default_factory=list)
     children: List["MshNode"] = field(default_factory=list)
     parent: Optional["MshNode"] = None
+    # root only: animation name -> node name -> keys
+    animations: Dict[str, Dict[str, List[MshKey]]] = field(default_factory=dict)
 
     def walk(self) -> Iterator["MshNode"]:
         yield self
@@ -159,7 +173,7 @@ def _read_mesh(r: _Reader) -> MshNode:
     return node
 
 
-def _skip_block_tables(r: _Reader) -> None:
+def _skip_block_tables(r: _Reader) -> List[Tuple[str, Dict[int, List[MshKey]]]]:
     r.skip(4 + 64 + 12)                   # sphere
     r.skip(8 + 20)                        # msh header
     r.skip(12 * r.u32())                  # vertices
@@ -179,13 +193,21 @@ def _skip_block_tables(r: _Reader) -> None:
     r.skip(16 * r.u32())                  # planes
     r.skip(64 * r.u32())                  # state matrices
     r.skip(36 * r.u32())                  # anim keys
+    lists = []
     for _ in range(r.u32()):              # animation lists
-        r.name()
+        name = r.name()
         r.skip(12)
-        r.skip(36 * r.u32())
+        r.skip(36 * r.u32())              # base key per node
+        states: Dict[int, List[MshKey]] = {}
         for _a in range(r.u32()):
-            r.skip(8)
-            r.skip(36 * r.u32())
+            index, _length = r.take("<If")
+            keys = []
+            for _k in range(r.u32()):
+                time, kind = r.take("<fI")
+                keys.append(MshKey(time, kind, r.take("<7f")))
+            states[index] = keys
+        lists.append((name, states))
+    return lists
 
 
 def read_msh(source: Union[str, Path, bytes]) -> MshNode:
@@ -200,7 +222,7 @@ def read_msh(source: Union[str, Path, bytes]) -> MshNode:
     _key, size = r.take("<II")
     block_end = min(len(r.data), r.pos - 8 + size) if size else len(r.data)
     r.name()
-    _skip_block_tables(r)
+    lists = _skip_block_tables(r)
     if r.peek_u32() == MSH_SKINNED_SECTION:
         raise MshError("skinned meshes are not supported")
     root = _read_mesh(r)
@@ -226,4 +248,7 @@ def read_msh(source: Union[str, Path, bytes]) -> MshNode:
             break
         else:
             raise MshError(f"unknown block 0x{word:08X} at byte {r.pos - 4}")
+    nodes = list(root.walk())
+    for name, states in lists:
+        root.animations[name.lower()] = {nodes[i].name: keys for i, keys in states.items() if i < len(nodes)}
     return root

@@ -26,6 +26,7 @@ Mapping (BZ2 node -> BZ1 GEO suffix, class id). BZ1 GEO names are
     hp_special_N                   gsN   74 special
     other meshes                   pNN   60 static part
     hp_com/emit/tap/..., untextured light cones: dropped (children kept)
+    parts moved by the forward/neutral/reverse animations -> 67 nacelle
 
 Tiers: 1 = exterior, 2 = cockpit (Redux builds ``<unit>_cockpit.mesh`` from
 it), 3 = unused by Redux. BZ2's distance LODs (``l1``/``l2``) have no BZ1 slot
@@ -40,6 +41,7 @@ from a :class:`PrefixRegistry` file kept with the pack (see its docstring).
 
 from __future__ import annotations
 
+import copy
 import io
 import json
 import re
@@ -475,6 +477,193 @@ def write_map_from_image(src: Path, dst: Path) -> Tuple[int, int]:
 
 
 # ---------------------------------------------------------------------------
+# Throttle poses -> nacelles (class 67)
+# ---------------------------------------------------------------------------
+#
+# BZ2 hover craft carry "forward"/"neutral"/"reverse" animation lists in
+# their model .msh (the ODF picks one by throttle). Each is a short loop of
+# rotation keys about a single hinge per node; the separate *sf/sn/sr.msh
+# files are only single frames of them. A pose here is the loop's average
+# rotation, since BZ1 cannot loop. BZ1 has no clips but pitches class-67
+# GEOs every frame by ``pitchThrotNacelle * throttle`` about the GEO's own
+# local x axis (HoverCraft::UpdateGimbals), with the sign flipped for parts
+# whose local posit_x is negative. So each moving node becomes a nacelle
+# whose frame is turned until its local x is the BZ2 hinge, with the axis
+# direction chosen so the shared gain turns it the BZ2 way.
+
+THROTTLE_POSES = ("forward", "neutral", "reverse")
+POSE_MIN_DEG = 0.5
+
+
+def _quat_rows(w: float, x: float, y: float, z: float) -> np.ndarray:
+    """Matrix rows (right, up, front) of a BZ2 key quaternion."""
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def _loop_mean(keys, rest: np.ndarray) -> Optional[np.ndarray]:
+    """Average rotation rows of a key loop (the repeated closing key counted once).
+    Kind-2 keys are absolute local rotations, kind-3 keys turn the rest matrix
+    ``rest`` in its own frame (identity keys on still nodes)."""
+    kinds = {k.kind for k in keys} & {2, 3}
+    if len(kinds) != 1:
+        return None
+    kind = kinds.pop()
+    quats = [np.array(k.values[:4], dtype=float) for k in keys if k.kind == kind]
+    if len(quats) > 1 and np.allclose(np.abs(np.dot(quats[0], quats[-1])), 1.0, atol=1e-4):
+        quats = quats[:-1]
+    if not quats:
+        return None
+    total = np.zeros(4)
+    for q in quats:
+        total += q if np.dot(q, quats[0]) >= 0 else -q
+    n = np.linalg.norm(total)
+    if n < 1e-9:
+        return None
+    rows = _quat_rows(*(total / n))
+    return rows if kind == 2 else rows @ rest
+
+
+def throttle_poses(model: MshNode) -> Optional[Dict[str, MshNode]]:
+    """Copies of ``model`` posed at the loop-average of its forward / neutral /
+    reverse animation lists; None when it lacks any of them."""
+    if not all(model.animations.get(name) for name in THROTTLE_POSES):
+        return None
+    poses = {}
+    for name in THROTTLE_POSES:
+        pose = copy.deepcopy(model)
+        for node in pose.walk():
+            rows = _loop_mean(model.animations[name].get(node.name, ()), _mat(node.matrix)[:3, :3])
+            if rows is not None:
+                node.matrix = tuple(tuple(float(v) for v in r) for r in rows) + (tuple(node.matrix[3]),)
+        poses[name] = pose
+    return poses
+
+
+def _rot(m) -> np.ndarray:
+    r = _mat(m)[:3, :3]
+    u, _s, vt = np.linalg.svd(r)          # strip scale / shear
+    return u @ vt
+
+
+def _axis_angle(r: np.ndarray) -> Tuple[np.ndarray, float]:
+    """Axis and angle (radians) of a row-vector rotation ``v @ r``."""
+    angle = float(np.arccos(np.clip((np.trace(r) - 1.0) / 2.0, -1.0, 1.0)))
+    axis = np.array([r[1, 2] - r[2, 1], r[2, 0] - r[0, 2], r[0, 1] - r[1, 0]])
+    n = np.linalg.norm(axis)
+    return (axis / n if n > 1e-9 else np.array([1.0, 0.0, 0.0])), angle
+
+
+def _about(axis: np.ndarray, angle: float) -> np.ndarray:
+    """Row-vector rotation by ``angle`` about ``axis`` (matches :func:`_axis_angle`)."""
+    x, y, z = axis
+    c, s = np.cos(angle), np.sin(angle)
+    k = np.array([[0, -z, y], [z, 0, -x], [-y, x, 0]])
+    return (np.eye(3) + s * k + (1 - c) * (k @ k)).T
+
+
+def _frame_with_x(x: np.ndarray, like: np.ndarray) -> np.ndarray:
+    """Orthonormal rows (x, y, z) with the given x, y as close to ``like``'s up as possible."""
+    x = x / np.linalg.norm(x)
+    up = like[1] - np.dot(like[1], x) * x
+    if np.linalg.norm(up) < 1e-6:
+        up = like[2] - np.dot(like[2], x) * x
+    y = up / np.linalg.norm(up)
+    return np.array([x, y, np.cross(x, y)])
+
+
+def _moving(poses: Dict[str, MshNode]) -> Dict[str, Dict[str, MshNode]]:
+    """Nodes (by lower-case name) present in every pose whose rotation differs between poses."""
+    nodes = {name: {n.name.lower(): n for n in root.walk()} for name, root in poses.items()}
+    out = {}
+    for key in set.intersection(*(set(v) for v in nodes.values())):
+        rots = [_rot(nodes[p][key].matrix) for p in THROTTLE_POSES]
+        if any(_axis_angle(r @ rots[1].T)[1] >= np.radians(POSE_MIN_DEG) for r in rots):
+            out[key] = {p: nodes[p][key] for p in THROTTLE_POSES}
+    return out
+
+
+def rest_at_neutral(model: MshNode, poses: Dict[str, MshNode]) -> None:
+    """Give the model's moving nodes their neutral-pose rotation (BZ1 nacelles
+    rest at zero throttle); geometry and offsets stay."""
+    moving = _moving(poses)
+    for node in model.walk():
+        pose = moving.get(node.name.lower())
+        if pose is not None:
+            node.matrix = tuple(tuple(r) for r in pose["neutral"].matrix[:3]) + (tuple(node.matrix[3]),)
+
+
+def rig_nacelles(parts: List[Part], poses: Dict[str, MshNode], report: dict) -> Optional[float]:
+    """Turn every part that moves between the throttle poses into a class-67
+    nacelle; return the shared ``pitchThrotNacelle`` gain (radians), or None.
+
+    ``parts`` must be built after :func:`rest_at_neutral`, parents first.
+    """
+    moving = _moving(poses)
+    hinges = []
+    for part in parts:
+        if part.class_id in HARDPOINT_CLASSES or part.parent is None or part.source.lower() not in moving:
+            continue
+        nodes = moving[part.source.lower()]
+        base = _rot(nodes["neutral"].matrix)
+        found = {p: _axis_angle(_rot(nodes[p].matrix) @ base.T) for p in ("forward", "reverse")}
+        axis = max(found.values(), key=lambda f: f[1])[0]           # node frame
+        signed = {p: a * (1.0 if np.dot(ax, axis) >= 0 else -1.0) for p, (ax, a) in found.items()}
+        off_axis = max(abs(abs(np.dot(ax, axis)) - 1.0) for ax, a in found.values() if a > np.radians(POSE_MIN_DEG))
+        gain = (signed["forward"] - signed["reverse"]) / 2.0        # per unit throttle
+        if abs(gain) < np.radians(POSE_MIN_DEG):
+            report["warnings"].append(f"{part.source}: same average pose at both throttle ends; left static")
+            continue
+        hinges.append((part, axis, gain, signed, off_axis))
+    if not hinges:
+        return None
+
+    shared = float(np.median([abs(h[2]) for h in hinges]))
+    has_flames = any(p.class_id == 75 for p in parts)
+    rigged = []
+    for part, axis, gain, signed, off_axis in hinges:
+        old = part.world[:3, :3].copy()
+        axis_world = axis @ old
+        for flip in (1.0, -1.0):
+            frame = _frame_with_x(flip * axis_world, old)
+            world = part.world.copy()
+            world[:3, :3] = frame
+            local = world if part.parent is None else world @ np.linalg.inv(part.parent.world)
+            side = 1.0 if local[3, 0] >= 0 else -1.0
+            # BZ2 motion for +1 throttle, re-expressed in the new frame; it is a pitch about x.
+            to_new = old @ frame.T
+            q = to_new.T @ _about(axis, gain) @ to_new
+            pitch = float(np.arctan2(q[1, 2], q[1, 1]))
+            if pitch * side >= 0:
+                break
+        # geometry follows the new frame
+        if len(part.positions):
+            part.positions = part.positions @ to_new
+            part.normals = part.normals @ to_new
+        part.world = world
+        part.class_id = 67
+        rigged.append({"part": part.suffix, "from": part.source,
+                       "forward_deg": round(float(np.degrees(signed["forward"])), 1),
+                       "reverse_deg": round(float(np.degrees(signed["reverse"])), 1),
+                       "ported_deg": round(float(np.degrees(np.sign(gain) * shared)), 1),
+                       "hinge_vehicle": [round(float(v), 3) for v in axis_world],
+                       "off_axis": round(float(off_axis), 3)})
+        if off_axis > 0.05:
+            report["warnings"].append(f"{part.source}: forward and reverse turn about different axes; "
+                                      "ported about the larger one")
+    report["nacelles"] = {"pitchThrotNacelle": round(shared, 4), "pitchSteerNacelle": 0.0, "parts": rigged}
+    spread = [abs(h[2]) for h in hinges]
+    if max(spread) > 1.5 * min(spread):
+        report["warnings"].append(
+            f"BZ1 has one nacelle gain per unit; parts swing {np.degrees(min(spread)):.0f}-"
+            f"{np.degrees(max(spread)):.0f} deg per full throttle in BZ2, ported at {np.degrees(shared):.0f}")
+    if not has_flames:
+        report["warnings"].append("no flame GEOs: BZ1 then puts engine flames under every nacelle")
+    return shared
+
+
+# ---------------------------------------------------------------------------
 # Unit lookup and the whole port
 # ---------------------------------------------------------------------------
 
@@ -513,14 +702,16 @@ def _texture_file(data_dir: Path, stem: str) -> Optional[Path]:
 def port_unit(data_dir: Union[str, Path], unit: str, out_dir: Union[str, Path], *,
               registry: Optional[PrefixRegistry] = None, redux: bool = True,
               extra_search: Sequence[Union[str, Path]] = (), prefix: Optional[str] = None,
-              variant: str = "1") -> dict:
+              variant: str = "1", animate: bool = True) -> dict:
     """Port one BZ2 unit into ``out_dir``; return a report dict.
 
     ``registry`` defaults to ``out_dir/bz2_geo_prefixes.json``. ``prefix``
     pins the unit's 3-character GEO prefix (else one is generated);
     ``variant`` is the 5th GEO name character (stock uses ``1``), a second way
     to keep a pack's names apart from another pack's. With ``redux`` the BZ1
-    model is also run through BZRModelPorter for the Redux files.
+    model is also run through BZRModelPorter for the Redux files. With
+    ``animate`` the throttle animation lists become nacelles (:func:`rig_nacelles`);
+    the gain to put in the ODF is in ``report["nacelles"]``.
     """
     data_dir, out_dir = Path(data_dir), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -534,7 +725,15 @@ def port_unit(data_dir: Union[str, Path], unit: str, out_dir: Union[str, Path], 
 
     exterior_path, cockpit_path = find_unit_files(data_dir, unit)
     report["sources"] = [exterior_path.name] + ([cockpit_path.name] if cockpit_path else [])
-    parts = build_exterior(read_msh(exterior_path), report)
+    exterior = read_msh(exterior_path)
+    poses = None
+    if animate:
+        poses = throttle_poses(exterior)
+        if poses:
+            rest_at_neutral(exterior, poses)
+    parts = build_exterior(exterior, report)
+    if poses:
+        rig_nacelles(parts, poses, report)
     if cockpit_path is not None:
         try:
             attach_cockpit(parts, read_msh(cockpit_path), report)
@@ -598,6 +797,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--prefix", help="fixed 3-character GEO prefix (one unit only; default: generated)")
     ap.add_argument("--variant", default="1", help="5th GEO name character, e.g. 'b' to keep this pack apart (default 1)")
     ap.add_argument("--reserve-dir", action="append", default=[], help="avoid the prefixes of every .geo in this folder")
+    ap.add_argument("--no-anim", action="store_true", help="ignore the forward/neutral/reverse throttle animations")
     ap.add_argument("--no-redux", action="store_true", help="only write the BZ1 VDF/GEO/MAP files")
     args = ap.parse_args(argv)
     if args.prefix and len(args.units) > 1:
@@ -610,13 +810,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     for unit in args.units:
         try:
             r = port_unit(args.data_dir, unit, out / unit.lower(), registry=registry, redux=not args.no_redux,
-                          prefix=args.prefix, variant=args.variant)
+                          prefix=args.prefix, variant=args.variant, animate=not args.no_anim)
         except (PortError, MshError, OSError) as exc:
             print(f"{unit}: FAILED {exc}")
             failed += 1
             continue
         state = "ok" if r.get("redux_ok", True) else "Redux port FAILED"
         print(f"{unit}: {state}, prefix {r['prefix']}, {len(r['parts'])} GEOs, dropped {len(r['dropped'])}"
+              + (f", {len(r['nacelles']['parts'])} nacelles, pitchThrotNacelle = {r['nacelles']['pitchThrotNacelle']}"
+                 if r.get("nacelles") else "")
               + "".join(f"\n  warning: {w}" for w in r["warnings"]))
         registry.save()
     return 1 if failed else 0
