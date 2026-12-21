@@ -115,6 +115,8 @@ DELEGATES: Sequence[Delegate] = (
     Delegate("meshes", "port-legacy", "bztoolbox.modules.meshes.port_legacy:main",
              "Port Battlezone 1.5 .vdf/.sdf/.odf/.geo/.map files to Redux .mesh/.skeleton/.material + textures.",
              True),
+    Delegate("meshes", "port-bz2", "battlezone.meshes.bz2_port:main",
+             "Port Battlezone II .msh vehicles to 1.5 VDF/GEO/MAP and Redux .mesh files (no Blender).", True),
     Delegate("fonts", "dump-st", "bztoolbox.modules.fonts.dump_bzfont_st:main",
              "Dump stock bzfont.st sprite coordinates.", False, "Font Generator"),
     Delegate("fonts", "build", "bztoolbox.modules.fonts.build_cli:main",

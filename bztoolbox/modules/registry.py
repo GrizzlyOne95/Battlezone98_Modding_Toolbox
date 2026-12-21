@@ -162,6 +162,11 @@ PAGES: Sequence[PageSpec] = (
              f"{_P}.legacy_model_port:LegacyModelPortPage",
              keywords=("vdf", "sdf", "odf", "geo", "map", "mesh", "skeleton", "material", "1.5", "legacy", "port", "unit",
                        "pilot", "cockpit", "animation", "batch", "drag", "drop")),
+    PageSpec("assets.bz2_model_port", "porting", "BZ2 → Redux Assets",
+             "Port Battlezone II .msh vehicles (exterior, cockpit, hardpoints, flames) to 1.5 VDF/GEO and Redux, "
+             "with collision-free GEO names.",
+             f"{_P}.bz2_model_port:BZ2ModelPortPage",
+             keywords=("bz2", "bzcc", "msh", "xsi", "vdf", "geo", "mesh", "port", "cockpit", "prefix", "unit")),
 
     # --- Archives ---------------------------------------------------------
     PageSpec("archives.zfs", "archives", "ZFS Archives",
